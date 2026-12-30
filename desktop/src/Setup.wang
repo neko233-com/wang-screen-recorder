@@ -1,0 +1,50 @@
+// Owner-local pre-session selections; never an OS permission credential.
+import Recorder;
+import "./Desktop.wang" as Desktop;
+pub class SetupStatus {
+    Mode:int32;Revision:int64;TargetSelected:bool;TargetKind:int32;SourceWidth:int32;SourceHeight:int32;
+    CountdownSeconds:int32;SpeakerSelected:bool;MicSelected:bool;ProviderAvailable:bool;
+}
+pub class SetupResult {Ok:bool;Error:string;Session:Desktop.DesktopSession;}
+fn EmptyTarget()->Recorder.CaptureTarget{return new Recorder.CaptureTarget{Provider:"",SourceId:"",SourceGeneration:0,Kind:0,SourceWidth:0,SourceHeight:0,X:0,Y:0,Width:0,Height:0};}
+fn CopyTarget(t:Recorder.CaptureTarget)->Recorder.CaptureTarget{
+    return new Recorder.CaptureTarget{Provider:t.Provider.AsBytes().AsString(),SourceId:t.SourceId.AsBytes().AsString(),SourceGeneration:t.SourceGeneration,Kind:t.Kind,SourceWidth:t.SourceWidth,SourceHeight:t.SourceHeight,X:t.X,Y:t.Y,Width:t.Width,Height:t.Height};
+}
+fn Failure(code:string)->SetupResult{
+    const c=new Recorder.CaptureConfig{Target:EmptyTarget(),SessionGeneration:0,CountdownSeconds:0,MaxFrameBytes:0,Speaker:false,Microphone:false};
+    return new SetupResult{Ok:false,Error:code.AsBytes().AsString(),Session:Desktop.NewDesktop(c,0)};
+}
+pub class DesktopSetup {
+    private Mode:int32;private Revision:int64;private Selected:bool;private Target:Recorder.CaptureTarget;
+    private Countdown:int32;private Speaker:bool;private Mic:bool;
+    pub fn Status()->SetupStatus{
+        return new SetupStatus{Mode:self.Mode,Revision:self.Revision,TargetSelected:self.Selected,TargetKind:self.Target.Kind,SourceWidth:self.Target.SourceWidth,SourceHeight:self.Target.SourceHeight,CountdownSeconds:self.Countdown,SpeakerSelected:self.Speaker,MicSelected:self.Mic,ProviderAvailable:false};
+    }
+    pub fn StageTarget(revision:int64,target:Recorder.CaptureTarget)->bool{
+        if(self.Mode!=1||revision!=self.Revision||revision==9223372036854775807||target.Provider!="synthetic"){return false;}
+        const candidate=new Recorder.CaptureConfig{Target:CopyTarget(target),SessionGeneration:1,CountdownSeconds:3,MaxFrameBytes:16777216,Speaker:false,Microphone:false};
+        const check=Recorder.NewRecorder(candidate);if(check.State()!=1){return false;}
+        self.Target=CopyTarget(target);self.Selected=true;self.Revision=self.Revision+1;return true;
+    }
+    pub fn StageAudio(revision:int64,speaker:bool,microphone:bool)->bool{
+        if(self.Mode!=1||revision!=self.Revision||revision==9223372036854775807){return false;}
+        self.Speaker=speaker;self.Mic=microphone;self.Revision=self.Revision+1;return true;
+    }
+    pub fn StageCountdown(revision:int64,seconds:int32)->bool{
+        if(self.Mode!=1||revision!=self.Revision||revision==9223372036854775807||seconds<3||seconds>9){return false;}
+        self.Countdown=seconds;self.Revision=self.Revision+1;return true;
+    }
+    pub fn Commit(revision:int64,generation:int64,maxBytes:int32,holdUs:int64)->SetupResult{
+        if(self.Mode!=1){return Failure("ProviderUnavailable");}
+        if(revision!=self.Revision){return Failure("StaleSetup");}
+        if(!self.Selected){return Failure("SourceNotSelected");}
+        if(revision==9223372036854775807||holdUs<100000||holdUs>2000000){return Failure("InvalidConfiguration");}
+        const config=new Recorder.CaptureConfig{Target:CopyTarget(self.Target),SessionGeneration:generation,CountdownSeconds:self.Countdown,MaxFrameBytes:maxBytes,Speaker:self.Speaker,Microphone:self.Mic};
+        const app=Desktop.NewDesktop(config,holdUs);if(app.Status().State!=1){return Failure("InvalidConfiguration");}
+        self.Revision=self.Revision+1;self.Selected=false;self.Target=EmptyTarget();
+        return new SetupResult{Ok:true,Error:"",Session:app};
+    }
+}
+pub fn NewSetup(mode:int32)->DesktopSetup{
+    return new DesktopSetup{Mode:mode,Revision:1,Selected:false,Target:EmptyTarget(),Countdown:3,Speaker:false,Mic:false};
+}

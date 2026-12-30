@@ -5,13 +5,15 @@ import "./Overlay.wang" as Overlay;
 pub class DesktopStatus {
     State:int32;Indicator:bool;CanStart:bool;CanStop:bool;CanPause:bool;CanResume:bool;CanTake:bool;SegmentGeneration:int64;
     SpeakerActive:bool;MicActive:bool;DroppedFrames:int64;MissingFrames:int64;
+    DeliveredFrames:int64;DeliveredRawBytes:int64;HasDelivered:bool;LastDeliveredPresentationUs:int64;TelemetrySaturated:bool;
     PreviewAvailable:bool;NativeCaptureAvailable:bool;VisibleWindowAvailable:bool;
 }
 pub class DesktopSession {
     private Session:Recorder.RecorderSession;private Visual:Overlay.OverlayState;
+    private FrameCount:int64;private RawCount:int64;private Delivered:bool;private LastPresentation:int64;private Saturated:bool;
     pub fn Status()->DesktopStatus{
         const state=self.Session.State();
-        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:(state>=2&&state<=5)||state==8||state==9,CanPause:state==5,CanResume:state==8,CanTake:self.Session.PendingFrame(),SegmentGeneration:self.Session.Segment(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
+        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:(state>=2&&state<=5)||state==8||state==9,CanPause:state==5,CanResume:state==8,CanTake:self.Session.PendingFrame(),SegmentGeneration:self.Session.Segment(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),DeliveredFrames:self.FrameCount,DeliveredRawBytes:self.RawCount,HasDelivered:self.Delivered,LastDeliveredPresentationUs:self.LastPresentation,TelemetrySaturated:self.Saturated,PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
     }
     pub fn ReportPermission(report:Recorder.PermissionReport)->bool{return self.Session.ReportPermission(report);}
     pub fn Begin(generation:int64,now:int64)->bool{return self.Session.Begin(generation,now);}
@@ -23,7 +25,16 @@ pub class DesktopSession {
     pub fn Resume(generation:int64,now:int64)->bool{return self.Session.Resume(generation,now);}
     pub fn ConfirmResumed(generation:int64,segment:int64,now:int64)->bool{return self.Session.ConfirmResumed(generation,segment,now);}
     pub fn PushSynthetic(frame:Recorder.VideoInput)->int32{return self.Session.Push(frame);}
-    pub fn Take(generation:int64)->Recorder.VideoOutput{return self.Session.Take(generation);}
+    pub fn Take(generation:int64)->Recorder.VideoOutput{
+        const out=self.Session.Take(generation);
+        if(out.Ok){
+            const size=out.Data.Len() as int64;
+            if(self.FrameCount==9223372036854775807||size>9223372036854775807-self.RawCount){self.Saturated=true;}
+            self.FrameCount=SaturatingTotal(self.FrameCount,1);self.RawCount=SaturatingTotal(self.RawCount,size);
+            self.Delivered=true;self.LastPresentation=out.CaptureUs;
+        }
+        return out;
+    }
     pub fn EnableOwnAppOverlay(generation:int64,approved:bool)->bool{
         if(self.Session.State()!=5){return false;}return self.Visual.Enable(generation,self.Session.Segment(),approved);
     }
@@ -42,5 +53,9 @@ pub class DesktopSession {
 pub fn NewDesktop(config:Recorder.CaptureConfig,overlayHoldUs:int64)->DesktopSession{
     const visual=Overlay.NewOverlay(config.SessionGeneration,config.Target.Width,config.Target.Height,overlayHoldUs);
     const session=Recorder.NewRecorder(config);
-    return new DesktopSession{Session:session,Visual:visual};
+    return new DesktopSession{Session:session,Visual:visual,FrameCount:0,RawCount:0,Delivered:false,LastPresentation:0,Saturated:false};
+}
+// Nonnegative counter values only; overflow saturates rather than wrapping.
+pub fn SaturatingTotal(current:int64,delta:int64)->int64{
+    if(current<0||delta<0){return 0;}if(delta>9223372036854775807-current){return 9223372036854775807;}return current+delta;
 }

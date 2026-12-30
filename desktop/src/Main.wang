@@ -1,12 +1,19 @@
 import Recorder;
-import "./Desktop.wang" as Desktop;
+import OperatingSystem;
+import "./Setup.wang" as Setup;
 import "./Panel.wang" as Panel;
 import "./Overlay.wang" as Overlay;
 // Honest diagnostic CLI: no selection dialog, native capture or user files.
 fn main(){
+    const args=OperatingSystem.args();
+    if(args.Len()!=1||args.Get(0)!="--dev"){
+        const release=Setup.NewSetup(2);const denied=release.Commit(1,1,16,250000);
+        Assert(!denied.Ok);AssertEq(denied.Error,"ProviderUnavailable");
+        Io.Println("ProviderUnavailable: no qualified native recorder provider; use --dev for explicit synthetic diagnostic");
+        OperatingSystem.exit(2);return;
+    }
     const target=new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"diagnostic",SourceGeneration:1,Kind:1,SourceWidth:2,SourceHeight:2,X:0,Y:0,Width:2,Height:2};
-    const config=new Recorder.CaptureConfig{Target:target,SessionGeneration:1,CountdownSeconds:3,MaxFrameBytes:16,Speaker:false,Microphone:false};
-    const app=Desktop.NewDesktop(config,250000);const status=app.Status();
+    const setup=Setup.NewSetup(1);Assert(setup.StageTarget(1,target));const made=setup.Commit(2,1,16,250000);Assert(made.Ok);const status=made.Session.Status();
     AssertEq(status.State,1);Assert(!status.NativeCaptureAvailable);Assert(!status.VisibleWindowAvailable);
     const options=new Panel.PanelOptions{TargetKind:1,SpeakerSelected:false,MicSelected:false,OverlaySelected:false,SourceWidth:2,SourceHeight:2,CountdownUs:0};
     const cue=new Overlay.OverlayCue{Ok:false,SegmentGeneration:0,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};

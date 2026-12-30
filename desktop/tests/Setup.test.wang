@@ -1,0 +1,24 @@
+import Recorder;
+import "../src/Setup.wang" as Setup;
+import "../src/Desktop.wang" as Desktop;
+fn Target()->Recorder.CaptureTarget{return new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"selected",SourceGeneration:2,Kind:3,SourceWidth:7,SourceHeight:5,X:1,Y:1,Width:2,Height:1};}
+fn Input(segment:int64,sequence:int64,us:int64)->Recorder.VideoInput{return new Recorder.VideoInput{SourceGeneration:2,SessionGeneration:8,SegmentGeneration:segment,Sequence:sequence,CaptureUs:us,Width:2,Height:1,Stride:8,Data:Crypto.HexDecodeBytes("01020304a1a2a3a4")};}
+@Test fn SetupRevisionAndExplicitSelection(){
+    const release=Setup.NewSetup(2);Assert(!release.StageTarget(1,Target()));AssertEq(release.Commit(1,8,8,250000).Error,"ProviderUnavailable");Assert(!release.Status().ProviderAvailable);
+    const dev=Setup.NewSetup(1);AssertEq(dev.Commit(1,8,8,250000).Error,"SourceNotSelected");
+    const target=Target();target.Provider="ambient";Assert(!dev.StageTarget(1,target));target.Provider="synthetic";target.X=6;Assert(!dev.StageTarget(1,target));target.X=1;Assert(dev.StageTarget(1,target));target.SourceId="changed";target.Width=7;
+    AssertEq(dev.Status().Revision,2);Assert(!dev.StageAudio(1,true,true));Assert(dev.StageAudio(2,true,false));Assert(!dev.StageCountdown(3,2));Assert(!dev.StageCountdown(3,10));Assert(dev.StageCountdown(3,9));AssertEq(dev.Status().Revision,4);AssertEq(dev.Status().CountdownSeconds,9);Assert(dev.Status().SpeakerSelected);Assert(!dev.Status().MicSelected);
+    AssertEq(dev.Commit(3,8,8,250000).Error,"StaleSetup");AssertEq(dev.Commit(4,8,7,250000).Error,"InvalidConfiguration");AssertEq(dev.Commit(4,8,8,0).Error,"InvalidConfiguration");Assert(dev.Status().TargetSelected);
+    const result=dev.Commit(4,8,8,250000);Assert(result.Ok);AssertEq(dev.Status().Revision,5);Assert(!dev.Status().TargetSelected);AssertEq(result.Session.Status().State,1);Assert(!result.Session.Status().Indicator);Assert(!result.Session.Status().SpeakerActive);Assert(!result.Session.Status().NativeCaptureAvailable);
+    Assert(!result.Session.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"changed",SourceGeneration:2,SessionGeneration:8,Video:true,Speaker:true,Microphone:false}));
+    Assert(result.Session.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"selected",SourceGeneration:2,SessionGeneration:8,Video:true,Speaker:true,Microphone:false}));Assert(result.Session.Begin(8,0));Assert(result.Session.Tick(8,8999999));AssertEq(result.Session.Status().State,3);Assert(result.Session.Tick(8,9000000));Assert(result.Session.ConfirmStarted(8,9000000));Assert(result.Session.Status().SpeakerActive);
+}
+@Test fn DeliveredTelemetryAndPauseDrain(){
+    const dev=Setup.NewSetup(1);Assert(dev.StageTarget(1,Target()));const made=dev.Commit(2,8,8,250000);Assert(made.Ok);const app=made.Session;
+    Assert(app.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"selected",SourceGeneration:2,SessionGeneration:8,Video:true,Speaker:false,Microphone:false}));Assert(app.Begin(8,0));Assert(app.Tick(8,3000000));Assert(app.ConfirmStarted(8,3000000));
+    Assert(!app.Status().HasDelivered);AssertEq(app.Status().DeliveredFrames,0);Assert(!app.Take(8).Ok);
+    AssertEq(app.PushSynthetic(Input(1,1,3000100)),1);AssertEq(app.PushSynthetic(Input(1,2,3000150)),2);AssertEq(app.Status().DeliveredRawBytes,0);
+    Assert(app.Pause(8,3000200));Assert(app.Status().Indicator);const first=app.Take(8);Assert(first.Ok);AssertEq(first.CaptureUs,100);AssertEq(app.Status().DeliveredFrames,1);AssertEq(app.Status().DeliveredRawBytes,8);AssertEq(app.Status().LastDeliveredPresentationUs,100);Assert(app.Status().HasDelivered);Assert(!app.Take(8).Ok);
+    Assert(app.Resume(8,3001000));Assert(app.ConfirmResumed(8,2,3001200));AssertEq(app.PushSynthetic(Input(1,3,3001250)),0);AssertEq(app.PushSynthetic(Input(2,3,3001250)),1);Assert(app.Take(8).Ok);AssertEq(app.Status().DeliveredFrames,2);AssertEq(app.Status().DeliveredRawBytes,16);AssertEq(app.Status().LastDeliveredPresentationUs,250);Assert(!app.Status().TelemetrySaturated);Assert(app.Revoke(8));Assert(!app.Status().Indicator);AssertEq(app.Status().DeliveredFrames,2);
+}
+@Test fn CounterSaturation(){AssertEq(Desktop.SaturatingTotal(9223372036854775806,1),9223372036854775807);AssertEq(Desktop.SaturatingTotal(9223372036854775806,2),9223372036854775807);AssertEq(Desktop.SaturatingTotal(9223372036854775807,8),9223372036854775807);AssertEq(Desktop.SaturatingTotal(0,8),8);}
