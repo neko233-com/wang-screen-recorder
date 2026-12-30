@@ -8,7 +8,7 @@ fn Setup()->Desktop.DesktopSession{
     return Desktop.NewDesktop(config,250000);
 }
 fn Options()->Panel.PanelOptions{return new Panel.PanelOptions{TargetKind:3,SpeakerSelected:true,MicSelected:false,OverlaySelected:true,SourceWidth:4,SourceHeight:3,CountdownUs:0};}
-fn Empty()->Overlay.OverlayCue{return new Overlay.OverlayCue{Ok:false,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};}
+fn Empty()->Overlay.OverlayCue{return new Overlay.OverlayCue{Ok:false,SegmentGeneration:0,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};}
 fn Pixel(data:bytes,x:int32,y:int32)->string{const at=(y*160+x)*4;return Crypto.HexEncode(data.Slice(at,at+4));}
 @Test fn ReadyAndCountdownPanel(){
     const app=Setup();const options=Options();const noCue=Empty();
@@ -21,8 +21,15 @@ fn Pixel(data:bytes,x:int32,y:int32)->string{const at=(y*160+x)*4;return Crypto.
 }
 @Test fn RecordOverlayAndRevocationPanel(){
     const app=Setup();const options=Options();Assert(app.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"panel",SourceGeneration:4,SessionGeneration:8,Video:true,Speaker:true,Microphone:false}));Assert(app.Begin(8,0));Assert(app.Tick(8,3000000));Assert(app.ConfirmStarted(8,3000000));Assert(app.EnableOwnAppOverlay(8,true));
-    Assert(app.OfferOwnAppAction(8,new Overlay.OverlayInput{Kind:1,X:0,Y:0,Action:0,CaptureUs:0},1));const cue=app.CurrentOverlay(8,1);
+    Assert(app.OfferOwnAppAction(8,new Overlay.OverlayInput{SegmentGeneration:1,Kind:1,X:0,Y:0,Action:0,CaptureUs:0},1));const cue=app.CurrentOverlay(8,1);
     const on=Panel.BuildPanel(app.Status(),options,cue);Assert(on.Ok());AssertEq(on.Hit(80,72),"overlay");AssertEq(on.Hit(8,72),"");AssertEq(on.Hit(120,72),"");AssertEq(on.Hit(82,86),"stop");
-    const rgb=on.Render(100000);Assert(rgb.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(rgb.Data)),"b73459e437759f2e67f4b703e0fa2a24aee794e89a054841ee4393d8255b2ae1");AssertEq(Pixel(rgb.Data,140,27),"f04444ff");AssertEq(Pixel(rgb.Data,8,24),"ffffffff");AssertEq(Pixel(rgb.Data,10,24),"ffffffff");AssertEq(Pixel(rgb.Data,7,24),"171a20ff");AssertEq(Pixel(rgb.Data,8,23),"171a20ff");
+    const rgb=on.Render(100000);Assert(rgb.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(rgb.Data)),"2e58a64fb67bd993f18f76921481a8713ab4eb049bfd13de68e8b3d3b8b36fa1");AssertEq(Pixel(rgb.Data,140,27),"f04444ff");AssertEq(Pixel(rgb.Data,8,24),"ffffffff");AssertEq(Pixel(rgb.Data,10,24),"ffffffff");AssertEq(Pixel(rgb.Data,7,24),"171a20ff");AssertEq(Pixel(rgb.Data,8,23),"171a20ff");
     Assert(!on.Render(1).Ok);Assert(app.Revoke(8));const off=Panel.BuildPanel(app.Status(),options,app.CurrentOverlay(8,2));Assert(off.Ok());AssertEq(off.Hit(82,86),"");AssertEq(off.Hit(80,72),"");const after=off.Render(100000);Assert(after.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(after.Data)),"ca0b13ce82a145aa65b6d7c361817773526e44615b6e6ad239d0437cd9334165");AssertEq(Pixel(after.Data,8,24),"2d333eff");AssertEq(Pixel(after.Data,140,27),"2d333eff");AssertEq(Pixel(rgb.Data,8,24),"ffffffff");
+}
+@Test fn PauseResumePanelExact(){
+    const app=Setup();const options=Options();Assert(app.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"panel",SourceGeneration:4,SessionGeneration:8,Video:true,Speaker:true,Microphone:false}));Assert(app.Begin(8,0));Assert(app.Tick(8,3000000));Assert(app.ConfirmStarted(8,3000000));
+    const active=Panel.BuildPanel(app.Status(),options,Empty());Assert(active.Ok());AssertEq(active.Hit(8,86),"pause");Assert(app.Pause(8,3000200));const paused=Panel.BuildPanel(app.Status(),options,Empty());Assert(paused.Ok());AssertEq(paused.Hit(8,86),"resume");AssertEq(paused.Hit(82,86),"stop");AssertEq(paused.Hit(80,72),"");const p=paused.Render(100000);Assert(p.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(p.Data)),"ace8e39ff0d52ef4c688c5b64c11b253b09e7ad6566c7b13756630a86b3d9deb");AssertEq(Pixel(p.Data,140,27),"ffd166ff");
+    Assert(app.Resume(8,3001000));const awaiting=Panel.BuildPanel(app.Status(),options,Empty());Assert(awaiting.Ok());AssertEq(awaiting.Hit(8,86),"");AssertEq(awaiting.Hit(82,86),"stop");const a=awaiting.Render(100000);Assert(a.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(a.Data)),"c51629a3030eb269f08afb8bf91751e011e74f5239dd590ed2fb55c09b87fe79");
+    Assert(app.ConfirmResumed(8,2,3001200));const resumed=Panel.BuildPanel(app.Status(),options,Empty());Assert(resumed.Ok());AssertEq(resumed.Hit(8,86),"pause");AssertEq(resumed.Hit(80,72),"overlay");const b=resumed.Render(100000);Assert(b.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(b.Data)),"23048049083571c76ceaecf93c19123d76b098ccc32552b14af8f1e9bc212738");
+    const stale=new Overlay.OverlayCue{Ok:true,SegmentGeneration:1,Kind:1,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:100};Assert(!Panel.BuildPanel(app.Status(),options,stale).Ok());AssertEq(Panel.Label("pause",1),"暂停");AssertEq(Panel.Label("resume",0),"Resume");
 }

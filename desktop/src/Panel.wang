@@ -32,6 +32,8 @@ pub fn Label(id:string,lang:int32)->string{
     if(id=="overlay"){if(lang==1){return "操作提示";}return "Action overlay";}
     if(id=="screenshot"){if(lang==1){return "截图";}return "Screenshot";}
     if(id=="start"){if(lang==1){return "开始录制";}return "Record";}
+    if(id=="pause"){if(lang==1){return "暂停";}return "Pause";}
+    if(id=="resume"){if(lang==1){return "继续";}return "Resume";}
     if(id=="stop"){if(lang==1){return "停止录制";}return "Stop";}
     return "";
 }
@@ -40,9 +42,9 @@ fn Color(active:bool,enabled:bool)->int64{
 }
 pub fn BuildPanel(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.OverlayCue)->PanelFrame{
     const state=status.State;
-    if(state<1||state>7||options.TargetKind<1||options.TargetKind>3||options.SourceWidth<1||options.SourceWidth>16384||options.SourceHeight<1||options.SourceHeight>16384||options.CountdownUs<0||options.CountdownUs>9000000||(state!=3&&options.CountdownUs!=0)||status.Indicator!=(state>=3&&state<=5)||status.CanStart!=(state==2)||status.CanStop!=(state>=2&&state<=5)){return Bad();}
+    if(state<1||state>9||options.TargetKind<1||options.TargetKind>3||options.SourceWidth<1||options.SourceWidth>16384||options.SourceHeight<1||options.SourceHeight>16384||options.CountdownUs<0||options.CountdownUs>9000000||(state!=3&&options.CountdownUs!=0)||status.Indicator!=((state>=3&&state<=5)||state==8||state==9)||status.CanStart!=(state==2)||status.CanStop!=((state>=2&&state<=5)||state==8||state==9)||status.CanPause!=(state==5)||status.CanResume!=(state==8)){return Bad();}
     // This panel only admits the synthetic controller's capability state.
-    if(status.NativeCaptureAvailable||status.VisibleWindowAvailable||status.PreviewAvailable){return Bad();}
+    if(((state==5||state==8||state==9)&&status.SegmentGeneration<1)||status.NativeCaptureAvailable||status.VisibleWindowAvailable||status.PreviewAvailable){return Bad();}
     const v=Paint.CreateView(160,100,0x171a20,48,12,0);if(!v.Ready()){return Bad();}
     const edit=state==1||state==2;
     if(!v.Rectangle(8,8,46,12,Color(options.TargetKind==1,edit),255)||!v.Rectangle(57,8,46,12,Color(options.TargetKind==2,edit),255)||!v.Rectangle(106,8,46,12,Color(options.TargetKind==3,edit),255)){return Bad();}
@@ -50,10 +52,10 @@ pub fn BuildPanel(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.
     // Four fixed synthetic preview blocks, never samples from a real screen.
     if(!v.Rectangle(8,24,144,44,0x2d333e,255)||!v.Rectangle(12,28,68,18,0x324d66,255)||!v.Rectangle(80,28,68,18,0x544b65,255)||!v.Rectangle(12,46,68,18,0x4a6752,255)||!v.Rectangle(80,46,68,18,0x6e5a43,255)){return Bad();}
     if(state==3){const bars=(options.CountdownUs+999999)/1000000;for i in 0..bars{if(!v.Rectangle(13+i*15,60,10,3,0xffd166,255)){return Bad();}}}
-    if(state==4){if(!v.Rectangle(140,27,8,8,0xffd166,255)){return Bad();}}
+    if(state==4||state==8||state==9){if(!v.Rectangle(140,27,8,8,0xffd166,255)){return Bad();}}
     if(state==5){if(!v.Rectangle(140,27,8,8,0xf04444,255)){return Bad();}}
     if(state==5&&options.OverlaySelected&&cue.Ok){
-        if(cue.RemainingUs<1||cue.RemainingUs>2000000||cue.Kind<1||cue.Kind>3){return Bad();}
+        if(cue.SegmentGeneration!=status.SegmentGeneration||cue.RemainingUs<1||cue.RemainingUs>2000000||cue.Kind<1||cue.Kind>3){return Bad();}
         if(cue.Kind==3){if(cue.Action<1||cue.Action>8||cue.X!=0||cue.Y!=0||!v.Rectangle(12,28,8+cue.Action as int64,4,0xffd166,255)){return Bad();}}
         else{
             if(cue.Action!=0||cue.X<0||cue.Y<0||cue.X>=options.SourceWidth||cue.Y>=options.SourceHeight){return Bad();}
@@ -65,10 +67,12 @@ pub fn BuildPanel(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.
     if(edit){if(!v.Hit("speaker",8,72,32,10)||!v.Hit("microphone",44,72,32,10)){return Bad();}}
     if(state==5){if(!v.Hit("overlay",80,72,32,10)){return Bad();}}
     // Screenshot is VISIBLY unavailable; no active hit/hidden capture.
-    var start:int64=0x242833;if(status.CanStart){start=0xbe3848;}
+    var start:int64=0x242833;if(status.CanStart){start=0xbe3848;}else if(status.CanPause||status.CanResume){start=0x2869ba;}
     var end:int64=0x242833;if(status.CanStop){end=0x4c5668;}
     if(!v.Rectangle(8,86,70,10,start,255)||!v.Rectangle(82,86,70,10,end,255)){return Bad();}
     if(status.CanStart){if(!v.Hit("start",8,86,70,10)){return Bad();}}
+    if(status.CanPause){if(!v.Hit("pause",8,86,70,10)){return Bad();}}
+    if(status.CanResume){if(!v.Hit("resume",8,86,70,10)){return Bad();}}
     if(status.CanStop){if(!v.Hit("stop",82,86,70,10)){return Bad();}}
     if(!v.Packet().Ok){return Bad();}return new PanelFrame{Valid:true,View:v};
 }

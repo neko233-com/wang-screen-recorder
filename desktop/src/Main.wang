@@ -9,7 +9,7 @@ fn main(){
     const app=Desktop.NewDesktop(config,250000);const status=app.Status();
     AssertEq(status.State,1);Assert(!status.NativeCaptureAvailable);Assert(!status.VisibleWindowAvailable);
     const options=new Panel.PanelOptions{TargetKind:1,SpeakerSelected:false,MicSelected:false,OverlaySelected:false,SourceWidth:2,SourceHeight:2,CountdownUs:0};
-    const cue=new Overlay.OverlayCue{Ok:false,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};
+    const cue=new Overlay.OverlayCue{Ok:false,SegmentGeneration:0,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};
     const panel=Panel.BuildPanel(status,options,cue);Assert(panel.Ok());const frame=panel.Render(100000);Assert(frame.Ok&&frame.Data.Len()==64000);
     Io.Println("wang-screen-recorder desktop diagnostic: synthetic controller only; native capture unavailable");
 }

@@ -1,20 +1,23 @@
 # Desktop recorder diagnostic/controller profile
 
-This package is a synthetic, offscreen-only desktop UI stage. The same main recorder implementation is consumed from immutable `wang-screen-recorder` tag `v0.1.0`, commit `f73e5fb9b2a76a49a72a0590ae218b34b2e47553`. Paint is the existing `wang-gui` subpackage `drawlist` at stable `drawlist-v0.2.0`, commit `04dbca45702e3a9f7bfe54e6d864028c843f3e98`. Official generated v3 lock `0a365615dad5b1237a3e763747da53950be63c9f24c49edeb19123d5c9d87526`; no local/remote mixed graph, no duplicate capture/renderer authority, no C tools, no external runtime.
+This package is a synthetic, offscreen-only desktop UI stage. The same main recorder implementation is consumed from immutable `wang-screen-recorder` tag `v0.2.0`, commit `750b511f698999c4324fe40831feaa15a700502a`. Paint is the existing `wang-gui` subpackage `drawlist` at stable `drawlist-v0.2.0`, commit `04dbca45702e3a9f7bfe54e6d864028c843f3e98`. Official generated v3 lock `9191bc6efeba7d2dc9b8b657f59243a76a1c0cf4fcf521cd0967335b393e37fc`; no local/remote mixed graph, no duplicate capture/renderer authority, no C tools, no external runtime.
 
-`DesktopSession` delegates the pure base session. It couples explicitly authorized own-app semantic pointer/click/action overlays to recording state. Action IDs are bounded1–8, not raw global keys, text or credentials; sequence/generation and relative `CaptureUs` must be monotone. Disable, stop and revoke clear the cue, preserving replay high-water. State and indicator come from the recorder; no fake grant.
+`DesktopSession` delegates the pure base session. It couples explicitly authorized own-app semantic pointer/click/action overlays to recording state. Action IDs are bounded1–8, not raw global keys, text or credentials; sequence/session and exact active segment generation plus relative `CaptureUs` must be monotone. Disable, pause, stop and revoke clear the cue, preserving replay high-water. State and indicator come from the recorder; no fake grant.
 
-`Panel.BuildPanel` creates a fixed 160×100 WGDL offscreen control packet and semantic hits, with three source tabs, synthetic four-color preview, countdown bars, speaker/microphone selections, recording/stop and action overlay indication. Real screenshot is visibly disabled and has no hit; no real capture or hidden input. Status/selection input is a **presentation** model only, never OS permission. Bilingual `Panel.Label` text is metadata; no glyphs rendered in this shape-only proof. Native font/atlas, visible window, DPI, real selected source, UI automation, desktop permissions, audio devices, pause/resume, hotkey, file export and live streaming are separate stages.
+`Panel.BuildPanel` creates a fixed 160×100 WGDL offscreen control packet and semantic hits, with three source tabs, synthetic four-color preview, countdown bars, speaker/microphone selections, recording/pause/resume/stop and action overlay indication, plus persistent paused/restart indicator. Real screenshot is visibly disabled and has no hit; no real capture or hidden input. Status/selection input is a **presentation** model only, never OS permission. Bilingual `Panel.Label` text is metadata; no glyphs rendered in this shape-only proof. Native font/atlas, visible window, DPI, real selected source, UI automation, desktop permissions, audio devices, physical pause/resume, hotkey, file export and live streaming are separate stages.
 
-## Actual qualification
+## Actual qualification (desktop profile 0.2.0 development)
 
-Official Wang1.0.11 Apple ARM64 CWANG=0, exact installed clean source tags above. Strict ownership zero diagnostics (314 functions, 8 modules). Actual Desktop two and Panel two tests each Source VM/WBC/native (4×3), no skips/unsupported. Exact selected hit IDs, half-open edge/no screenshot hit, countdown state, clipped cursor cue at edge, disabled/revoked behavior, previous detached pixel retention and insufficient render budget refusal. Independent direct integer `scripts/PanelReference.py` computes all 64,000 RGBA bytes (no WGDL parser or renderer reuse) for four scenes, each exact SHA verified in every backend:
+Official Wang1.0.11 Apple ARM64 CWANG=0, exact installed clean source tags above. Strict ownership zero diagnostics (321 functions,8 modules). Actual Desktop three and Panel three tests each Source VM/WBC/native (6×3), no skips/unsupported. Explicit restart generation acknowledgement, adjusted source time, stale cue rejection, stop/revoke; pause and waiting keep indicator, old pending delivery remains separate. Offscreen semantic hit/clip and independent full 64,000-byte RGBA reference `scripts/PanelReference.py` verify seven exact scenes at all three backends:
 
 | Scene | RGBA SHA256 |
 |---|---|
 | Ready | `ae223bed97dfd105042a2501c53aa4675d10e22cddc8e10d06aeb1a98ac5262f` |
 | Countdown | `074864e0b87308e8079a07a7a3684db08bb45b56fb15059dbf3e3d572cea1b3f` |
-| Recording synthetic cue | `b73459e437759f2e67f4b703e0fa2a24aee794e89a054841ee4393d8255b2ae1` |
+| Recording synthetic cue | `2e58a64fb67bd993f18f76921481a8713ab4eb049bfd13de68e8b3d3b8b36fa1` |
+| Paused | `ace8e39ff0d52ef4c688c5b64c11b253b09e7ad6566c7b13756630a86b3d9deb` |
+| Await restart | `c51629a3030eb269f08afb8bf91751e011e74f5239dd590ed2fb55c09b87fe79` |
+| Resumed without stale cue | `23048049083571c76ceaecf93c19123d76b098ccc32552b14af8f1e9bc212738` |
 | Revoked | `ca0b13ce82a145aa65b6d7c361817773526e44615b6e6ad239d0437cd9334165` |
 
-Actual diagnostic entry also passes `wang run .` and native `wang build .`/launch with byte-identical stdout SHA256 `853c5e6bf5d1e9c9fece2fa8d66f714724dbf613d6acb517c1948aeb1abc43e9`, stating native capture unavailable. No visible desktop window, physical input, screen/audio capture, GUI glyph quality, other platform or performance claim.
+Actual `wang run .` diagnostic entry states native capture unavailable. Native tests pass, no separate current native diagnostic CLI claim. Ordinary project entry is required for installed Git package scope; direct file runner refuses. No visible desktop window, physical input, screen/audio capture, GUI glyph quality, other platform or performance claim.

@@ -3,7 +3,7 @@
 import Recorder;
 import "./Overlay.wang" as Overlay;
 pub class DesktopStatus {
-    State:int32;Indicator:bool;CanStart:bool;CanStop:bool;CanTake:bool;
+    State:int32;Indicator:bool;CanStart:bool;CanStop:bool;CanPause:bool;CanResume:bool;CanTake:bool;SegmentGeneration:int64;
     SpeakerActive:bool;MicActive:bool;DroppedFrames:int64;MissingFrames:int64;
     PreviewAvailable:bool;NativeCaptureAvailable:bool;VisibleWindowAvailable:bool;
 }
@@ -11,16 +11,21 @@ pub class DesktopSession {
     private Session:Recorder.RecorderSession;private Visual:Overlay.OverlayState;
     pub fn Status()->DesktopStatus{
         const state=self.Session.State();
-        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:state>=2&&state<=5,CanTake:self.Session.PendingFrame(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
+        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:(state>=2&&state<=5)||state==8||state==9,CanPause:state==5,CanResume:state==8,CanTake:self.Session.PendingFrame(),SegmentGeneration:self.Session.Segment(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
     }
     pub fn ReportPermission(report:Recorder.PermissionReport)->bool{return self.Session.ReportPermission(report);}
     pub fn Begin(generation:int64,now:int64)->bool{return self.Session.Begin(generation,now);}
     pub fn Tick(generation:int64,now:int64)->bool{return self.Session.Tick(generation,now);}
     pub fn ConfirmStarted(generation:int64,now:int64)->bool{return self.Session.ConfirmStarted(generation,now);}
+    pub fn Pause(generation:int64,now:int64)->bool{
+        if(!self.Session.Pause(generation,now)){return false;}self.Visual.Disable(generation);return true;
+    }
+    pub fn Resume(generation:int64,now:int64)->bool{return self.Session.Resume(generation,now);}
+    pub fn ConfirmResumed(generation:int64,segment:int64,now:int64)->bool{return self.Session.ConfirmResumed(generation,segment,now);}
     pub fn PushSynthetic(frame:Recorder.VideoInput)->int32{return self.Session.Push(frame);}
     pub fn Take(generation:int64)->Recorder.VideoOutput{return self.Session.Take(generation);}
     pub fn EnableOwnAppOverlay(generation:int64,approved:bool)->bool{
-        if(self.Session.State()!=5){return false;}return self.Visual.Enable(generation,approved);
+        if(self.Session.State()!=5){return false;}return self.Visual.Enable(generation,self.Session.Segment(),approved);
     }
     pub fn DisableOverlay(generation:int64)->bool{return self.Visual.Disable(generation);}
     pub fn OfferOwnAppAction(generation:int64,event:Overlay.OverlayInput,sequence:int64)->bool{
