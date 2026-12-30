@@ -1,0 +1,22 @@
+version = 3
+
+[[packages]]
+name = "Recorder"
+git = "https://github.com/neko233-com/wang-screen-recorder"
+selector = "tag"
+tag = "v0.2.0"
+commit = "750b511f698999c4324fe40831feaa15a700502a"
+
+[[packages]]
+name = "WangImage"
+git = "https://github.com/neko233-com/wang-image"
+selector = "tag"
+tag = "v0.4.0"
+commit = "090e12ac1c7f79f1e213aa447ae7b4938cc975dd"
+
+[[packages]]
+name = "ByteCodec"
+git = "https://github.com/neko233-com/wang-bytes"
+selector = "branch"
+tag = "main"
+commit = "e5fda831df8bcdfb8f518cdf58fb2223ad042fce"

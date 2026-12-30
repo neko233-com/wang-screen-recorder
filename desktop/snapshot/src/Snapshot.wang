@@ -1,0 +1,48 @@
+// Pure explicit PNG conversion of already caller-owned recorder output.
+// Public frame fields are format/identity metadata, not OS authorization.
+import Recorder;
+import WangImage;
+import FileSystem;
+pub class SnapshotSelection{
+    Provider:string;SourceId:string;SourceGeneration:int64;SessionGeneration:int64;SegmentGeneration:int64;
+    Width:int32;Height:int32;Left:int32;Top:int32;CropWidth:int32;CropHeight:int32;
+}
+pub class SnapshotPng{Ok:bool;Error:string;Data:bytes;Width:int32;Height:int32;Sequence:int64;CaptureUs:int64;}
+fn Bad(code:string)->SnapshotPng{return new SnapshotPng{Ok:false,Error:code,Data:Bytes.New(0),Width:0,Height:0,Sequence:0,CaptureUs:0};}
+fn ValidId(v:string)->bool{
+    const data=v.AsBytes();if(data.Len()<1||data.Len()>128){return false;}
+    for i in 0..data.Len(){const c=data[i];if(!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==46||c==95)){return false;}}return true;
+}
+// Input and crop pixel caps explicit; only tight top-down straight RGBA8.
+// A delivered snapshot can be encoded after stop/revoke because its bytes
+// are caller-owned; this never acquires a new frame or reopens consent.
+pub fn EncodeSnapshot(frame:Recorder.VideoOutput,expected:SnapshotSelection,maxPixels:int64,maxOutputBytes:int32)->SnapshotPng{
+    if(!frame.Ok||!ValidId(expected.Provider)||!ValidId(expected.SourceId)||expected.SourceGeneration<1||expected.SessionGeneration<1||expected.SegmentGeneration<1||frame.Provider!=expected.Provider||frame.SourceId!=expected.SourceId||frame.SourceGeneration!=expected.SourceGeneration||frame.SessionGeneration!=expected.SessionGeneration||frame.SegmentGeneration!=expected.SegmentGeneration||frame.Sequence<1||frame.SourceCaptureUs<0||frame.CaptureUs<0||frame.CaptureUs>frame.SourceCaptureUs||frame.MissingBefore<0||frame.MissingBefore>=frame.Sequence){return Bad("FrameIdentityOrClock");}
+    const w=frame.Width;const h=frame.Height;const cw=expected.CropWidth;const ch=expected.CropHeight;
+    if(maxPixels<1||maxPixels>4194304||maxOutputBytes<1||maxOutputBytes>8388608||w!=expected.Width||h!=expected.Height||w<1||w>16384||h<1||h>16384||(w as int64)*(h as int64)>maxPixels||frame.Stride!=w*4||frame.Data.Len()!=w*h*4||cw<1||cw>w||ch<1||ch>h||expected.Left<0||expected.Top<0||expected.Left>w-cw||expected.Top>h-ch){return Bad("FormatOrBudget");}
+    const cropped=WangImage.CropRgba8(frame.Data,w,h,expected.Left,expected.Top,cw,ch,maxPixels,16777216);if(!cropped.Ok){return Bad(cropped.Error);}
+    const png=WangImage.EncodePngRgba8(cropped.Data,cw,ch,maxPixels,maxOutputBytes);if(!png.Ok){return Bad(png.Error);}
+    if(png.Width!=cw||png.Height!=ch||png.Data.Len()<8||png.Data.Len()>maxOutputBytes){return Bad("CodecReceipt");}
+    return new SnapshotPng{Ok:true,Error:"",Data:png.Data,Width:cw,Height:ch,Sequence:frame.Sequence,CaptureUs:frame.CaptureUs};
+}
+// A portable explicit filename leaf under the caller's already-owned
+// filesystem sandbox. No directory traversal, overwrite, or upload.
+pub fn ValidPngLeaf(name:string)->bool{
+    if(name.Len()<5||name.Len()>96||name.Substr(name.Len()-4,4)!=".png"){return false;}
+    const stem=name.Substr(0,name.Len()-4);const allowed="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    for i in 0..stem.Len(){if(!allowed.Contains(stem.Substr(i,1))){return false;}}
+    const upper=stem.ToUpper();if(upper=="CON"||upper=="PRN"||upper=="AUX"||upper=="NUL"){return false;}
+    if(upper.Len()==4&&(upper.Substr(0,3)=="COM"||upper.Substr(0,3)=="LPT")&&"123456789".Contains(upper.Substr(3,1))){return false;}
+    return true;
+}
+pub class SnapshotReceipt{Ok:bool;Error:string;FileName:string;Width:int32;Height:int32;ByteCount:int32;Sequence:int64;CaptureUs:int64;}
+fn Refuse(code:string)->SnapshotReceipt{return new SnapshotReceipt{Ok:false,Error:code,FileName:"",Width:0,Height:0,ByteCount:0,Sequence:0,CaptureUs:0};}
+// Only the explicit selected frame and filename; official atomic-new file
+// authority is responsible for races, path sandbox and no clobber.
+pub fn SaveSnapshotNew(frame:Recorder.VideoOutput,expected:SnapshotSelection,name:string,maxPixels:int64,maxOutputBytes:int32)->SnapshotReceipt{
+    if(!ValidPngLeaf(name)){return Refuse("InvalidLeaf");}
+    const png=EncodeSnapshot(frame,expected,maxPixels,maxOutputBytes);if(!png.Ok){return Refuse(png.Error);}
+    const written=FileSystem.write_byte_buf_new_atomic_result(name,png.Data);
+    if(!Json.AsBool(Json.Get(written,"ok"))){return Refuse("OutputRefused:"+Json.AsString(Json.Get(written,"kind")));}
+    return new SnapshotReceipt{Ok:true,Error:"",FileName:name,Width:png.Width,Height:png.Height,ByteCount:png.Data.Len(),Sequence:png.Sequence,CaptureUs:png.CaptureUs};
+}

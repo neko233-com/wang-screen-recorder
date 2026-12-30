@@ -1,0 +1,25 @@
+import "../src/Snapshot.wang" as Snapshot;
+import Recorder;
+import WangImage;
+import FileSystem;
+fn Delivered()->Recorder.VideoOutput{
+    const target=new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"snapshot",SourceGeneration:6,Kind:3,SourceWidth:7,SourceHeight:5,X:2,Y:1,Width:3,Height:2};
+    const config=new Recorder.CaptureConfig{Target:target,SessionGeneration:8,CountdownSeconds:3,MaxFrameBytes:24,Speaker:false,Microphone:false};
+    const session=Recorder.NewRecorder(config);Assert(session.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"snapshot",SourceGeneration:6,SessionGeneration:8,Video:true,Speaker:false,Microphone:false}));Assert(session.Begin(8,0));Assert(session.Tick(8,3000000));Assert(session.ConfirmStarted(8,3000000));
+    const pixels=Crypto.HexDecodeBytes("0102030411223300445566ff77889980aabbccddeef01122");
+    AssertEq(session.Push(new Recorder.VideoInput{SourceGeneration:6,SessionGeneration:8,SegmentGeneration:1,Sequence:1,CaptureUs:3000010,Width:3,Height:2,Stride:12,Data:pixels}),1);const frame=session.Take(8);Assert(frame.Ok);Assert(session.Revoke(8));return frame;
+}
+fn Select()->Snapshot.SnapshotSelection{return new Snapshot.SnapshotSelection{Provider:"synthetic",SourceId:"snapshot",SourceGeneration:6,SessionGeneration:8,SegmentGeneration:1,Width:3,Height:2,Left:1,Top:0,CropWidth:2,CropHeight:2};}
+@Test fn ExplicitDeliveredFrameCropAndIdentity(){
+    const f=Delivered();const e=Select();const png=Snapshot.EncodeSnapshot(f,e,6,1024);Assert(png.Ok);AssertEq(png.Width,2);AssertEq(png.Height,2);AssertEq(png.Sequence,1);AssertEq(png.CaptureUs,10);
+    const decoded=WangImage.DecodePngRgba8(png.Data,4,1024,100000);Assert(decoded.Ok);AssertEq(Crypto.HexEncode(decoded.Data),"11223300445566ffaabbccddeef01122");AssertEq(Crypto.HexEncode(f.Data),"0102030411223300445566ff77889980aabbccddeef01122");
+    e.SegmentGeneration=2;Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);e.SegmentGeneration=1;e.SourceId="other";Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);e.SourceId="snapshot";e.SessionGeneration=9;Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);e.SessionGeneration=8;e.SourceGeneration=7;Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);e.SourceGeneration=6;e.Left=2;Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);e.Left=1;
+    Assert(!Snapshot.EncodeSnapshot(f,e,5,1024).Ok);Assert(!Snapshot.EncodeSnapshot(f,e,6,7).Ok);f.Stride=13;Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);f.Stride=12;f.Data=Bytes.New(23);Assert(!Snapshot.EncodeSnapshot(f,e,6,1024).Ok);
+    AssertEq(Crypto.HexEncode(decoded.Data),"11223300445566ffaabbccddeef01122");
+}
+@Test fn ExplicitLocalAtomicNewNoClobber(){
+    Assert(Snapshot.ValidPngLeaf("snapshot-proof.png"));Assert(!Snapshot.ValidPngLeaf("../escape.png"));Assert(!Snapshot.ValidPngLeaf("/absolute.png"));Assert(!Snapshot.ValidPngLeaf("lpt1.png"));Assert(!Snapshot.ValidPngLeaf("a..png"));Assert(!Snapshot.ValidPngLeaf("a.PNG"));Assert(!Snapshot.ValidPngLeaf(".png"));
+    const f=Delivered();const e=Select();Assert(!Snapshot.SaveSnapshotNew(f,e,"../escape.png",6,1024).Ok);Assert(!FileSystem.exists("snapshot-proof.png"));e.SegmentGeneration=2;Assert(!Snapshot.SaveSnapshotNew(f,e,"snapshot-proof.png",6,1024).Ok);Assert(!FileSystem.exists("snapshot-proof.png"));e.SegmentGeneration=1;
+    const r=Snapshot.SaveSnapshotNew(f,e,"snapshot-proof.png",6,1024);Assert(r.Ok);AssertEq(r.FileName,"snapshot-proof.png");AssertEq(r.Sequence,1);AssertEq(r.CaptureUs,10);const stored=FileSystem.read_byte_buf("snapshot-proof.png");AssertEq(stored.Len(),r.ByteCount);const decoded=WangImage.DecodePngRgba8(stored,4,1024,100000);Assert(decoded.Ok);AssertEq(Crypto.HexEncode(decoded.Data),"11223300445566ffaabbccddeef01122");
+    Assert(!Snapshot.SaveSnapshotNew(f,e,"snapshot-proof.png",6,1024).Ok);AssertEq(Crypto.HexEncode(FileSystem.read_byte_buf("snapshot-proof.png")),Crypto.HexEncode(stored));
+}
