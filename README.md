@@ -1,2 +1,18 @@
 # wang-screen-recorder
-Native Wang screen recorder library: explicit capture authority and bounded media sessions
+
+Native Wang screen recording library in development. The current source is a pure owner-local session model only. It never opens a display, enumerates somebody else's windows, requests system permission, reads a microphone, starts a capture stream, writes a recording, or calls an external program. A real platform provider must separately prove OS consent and source selection. No capture authority is minted by this library.
+
+## Capture contract
+
+- Target kinds: 1 display, 2 window, 3 region relative to an explicitly selected display/window source. `SourceId` is an opaque ASCII provider-issued identifier, not a window title or path. Source and session generations are positive and must match. Bounds are prechecked; max 4,194,304 pixels, 16 MiB tight top-down straight RGBA8, no implicit color/alpha conversion.
+- `ReportPermission` accepts only matching application/provider reports with exactly requested speaker/microphone roles and video consent. The report is pure state, not an OS grant.
+- States: 0 invalid, 1 awaiting permission, 2 ready, 3 countdown, 4 awaiting provider start, 5 recording, 6 stopped/draining, 7 revoked. Explicit Begin with 3–9 seconds and monotonic signed nonnegative microseconds; at deadline Tick enters awaiting provider start. ConfirmStarted sets recording clock origin. Indicator required in states 3–5; providers/UI must separately implement real user-visible notice.
+- `Push` validates identity, exact geometry/stride/bytes and increasing sequence/nondecreasing timestamp before effects. Return 0 refusal, 1 accepted, 2 busy/drop newest. One private retained frame; no copy when busy. `Take` returns detached own bytes (not a live provider lease), exact relative presentation microseconds, and sequence gap since last delivered frame. Source gaps and busy drops separate cumulative counters. Stop rejects new frames and permits draining existing one; Revoke discards it. No background thread or concurrent callback claim. Input plus retained + returned copies can coexist; the configured cap is per frame, not a process RSS limit.
+
+## Scope roadmap
+
+Same library will drive a separate `desktop` GUI/CLI profile: selected-source preview, visible countdown/recording indicator, explicit speaker/microphone toggles, stopwatch/size, pause/resume timeline policy, stop/export and a registration-only hotkey. Use current typed `wang-gui` window/presentation/input authority rather than raw handles. App-owned authorized pointer/click or explicit action overlays, no global raw keyboard text or secret capture. A screenshot is a separate user-requested bounded snapshot, not implicit recording. Dev/Release authority stays distinct. No real platform capture, visible GUI, hotkey, pause, capture overlay, codec/mux, storage or live streaming implemented in this initial source.
+
+Providers: Apple selected source via system ScreenCaptureKit picker, Windows typed selected-source capture, Linux portal/PipeWire with explicit permission. Separate capability/permission state, revocation/generation and actual target proofs required. No background permission bypass, external application or FFmpeg dependency. Game-engine capture and network sink adapters consume the same frame/timestamp contracts without gaining desktop permissions.
+
+Wang 1.0.11 required. Actual official Wang 1.0.11 Apple ARM64 CWANG=0 strict ownership zero diagnostics (20 functions, one module), three synthetic tests each Source VM, WBC and native. Tests cover exact consent/countdown/clock, owned copy, busy/drop and sequence gaps, stop/drain, stale source and revocation. No platform provider or device permission exercised; no stable tag yet. No hardware or real-time performance qualification.

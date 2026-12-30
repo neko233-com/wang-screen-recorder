@@ -1,0 +1,32 @@
+import "../src/Recorder.wang" as Recorder;
+fn Config()->Recorder.CaptureConfig{
+    return new Recorder.CaptureConfig{Target:new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"fixture",SourceGeneration:4,Kind:3,SourceWidth:7,SourceHeight:5,X:2,Y:1,Width:3,Height:2},SessionGeneration:8,CountdownSeconds:3,MaxFrameBytes:24,Speaker:true,Microphone:false};
+}
+fn Report()->Recorder.PermissionReport{return new Recorder.PermissionReport{Provider:"synthetic",SourceId:"fixture",SourceGeneration:4,SessionGeneration:8,Video:true,Speaker:true,Microphone:false};}
+fn Input(seq:int64,time:int64,value:int32)->Recorder.VideoInput{
+    const data=Bytes.New(24);for i in 0..24{data[i]=value+i;}
+    return new Recorder.VideoInput{SourceGeneration:4,SessionGeneration:8,Sequence:seq,CaptureUs:time,Width:3,Height:2,Stride:12,Data:data};
+}
+@Test fn PermissionCountdownStop(){
+    const s=Recorder.NewRecorder(Config());AssertEq(s.State(),1);Assert(!s.Indicator());Assert(!s.Begin(8,10));
+    const wrong=Report();wrong.Microphone=true;Assert(!s.ReportPermission(wrong));wrong.Microphone=false;wrong.SourceGeneration=5;Assert(!s.ReportPermission(wrong));
+    Assert(s.ReportPermission(Report()));AssertEq(s.State(),2);Assert(!s.Begin(7,10));Assert(!s.Begin(8,9223372036854775807));
+    Assert(s.Begin(8,10));Assert(s.Indicator());Assert(!s.ConfirmStarted(8,3000010));Assert(!s.Tick(8,9));Assert(s.Tick(8,3000009));AssertEq(s.State(),3);
+    Assert(s.Tick(8,3000010));AssertEq(s.State(),4);Assert(!s.ConfirmStarted(8,3000009));Assert(s.ConfirmStarted(8,3000011));Assert(s.SpeakerEnabled());Assert(!s.MicrophoneEnabled());
+    Assert(s.Stop(8));Assert(!s.Indicator());Assert(!s.SpeakerEnabled());AssertEq(s.State(),6);Assert(!s.Begin(8,10));Assert(!s.Stop(8));
+}
+@Test fn OwnedFrameDropAndDrain(){
+    const s=Recorder.NewRecorder(Config());Assert(s.ReportPermission(Report()));Assert(s.Begin(8,0));Assert(s.Tick(8,3000000));Assert(s.ConfirmStarted(8,3000000));
+    const original=Input(1,3000009,15);AssertEq(s.Push(original),1);original.Data[0]=255;
+    AssertEq(s.Push(Input(1,3000010,20)),0);AssertEq(s.Push(Input(3,3000011,30)),2);AssertEq(s.DroppedFrames(),1);AssertEq(s.MissingFrames(),1);
+    Assert(!s.Take(7).Ok);const first=s.Take(8);Assert(first.Ok);AssertEq(first.Data[0],15);AssertEq(first.CaptureUs,9);AssertEq(first.MissingBefore,0);
+    AssertEq(s.Push(Input(4,3000010,40)),0);AssertEq(s.Push(Input(4,3000012,40)),1);Assert(s.Stop(8));AssertEq(s.Push(Input(5,3000013,50)),0);
+    const last=s.Take(8);Assert(last.Ok);AssertEq(last.Data[0],40);AssertEq(last.MissingBefore,2);AssertEq(last.CaptureUs,12);AssertEq(first.Data[0],15);Assert(!s.Take(8).Ok);
+}
+@Test fn BoundsAndRevocation(){
+    const c=Config();c.Target.X=2147483647;AssertEq(Recorder.NewRecorder(c).State(),0);
+    const b=Config();b.MaxFrameBytes=23;AssertEq(Recorder.NewRecorder(b).State(),0);
+    const s=Recorder.NewRecorder(Config());Assert(s.ReportPermission(Report()));Assert(s.Begin(8,0));Assert(s.Tick(8,3000000));Assert(s.ConfirmStarted(8,3000000));
+    const malformed=Input(1,3000001,0);malformed.Stride=13;AssertEq(s.Push(malformed),0);malformed.Stride=12;malformed.SourceGeneration=3;AssertEq(s.Push(malformed),0);AssertEq(s.Push(Input(1,3000001,0)),1);
+    Assert(!s.Revoke(7));Assert(s.Revoke(8));AssertEq(s.State(),7);Assert(!s.PendingFrame());Assert(!s.Take(8).Ok);Assert(!s.Indicator());AssertEq(s.Push(Input(2,3000002,1)),0);
+}

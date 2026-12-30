@@ -1,0 +1,6 @@
+[package]
+name = "wang-screen-recorder"
+version = "0.1.0"
+entry = "src/Recorder.wang"
+description = "Bounded owner-local screen recording session and frame contracts"
+authors = ["Neko"]

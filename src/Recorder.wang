@@ -1,0 +1,105 @@
+// Pure owner-local capture control. No OS selection, capture, permission API,
+// wall clock, audio device, filesystem, networking or external executable.
+// Integer state: 0 invalid, 1 awaiting permission, 2 ready, 3 countdown,
+// 4 awaiting provider start, 5 recording, 6 stopped/draining, 7 revoked.
+pub class CaptureTarget {
+    Provider:string;SourceId:string;SourceGeneration:int64;
+    Kind:int32;SourceWidth:int32;SourceHeight:int32;
+    X:int32;Y:int32;Width:int32;Height:int32;
+}
+pub class CaptureConfig {
+    Target:CaptureTarget;SessionGeneration:int64;CountdownSeconds:int32;
+    MaxFrameBytes:int32;Speaker:bool;Microphone:bool;
+}
+// This is application/provider-reported state, NOT an OS permission token.
+// No pure state transition can grant authority to an OS capture provider.
+pub class PermissionReport {
+    Provider:string;SourceId:string;SourceGeneration:int64;SessionGeneration:int64;
+    Video:bool;Speaker:bool;Microphone:bool;
+}
+pub class VideoInput {
+    SourceGeneration:int64;SessionGeneration:int64;Sequence:int64;
+    CaptureUs:int64;Width:int32;Height:int32;Stride:int32;Data:bytes;
+}
+pub class VideoOutput {
+    Ok:bool;Sequence:int64;CaptureUs:int64;Width:int32;Height:int32;
+    Stride:int32;MissingBefore:int64;Data:bytes;
+}
+fn ValidId(v:string)->bool{
+    const b=v.AsBytes();if(b.Len()<1||b.Len()>128){return false;}
+    for i in 0..b.Len(){const c=b[i];if(!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==46||c==95)){return false;}}
+    return true;
+}
+fn ValidTarget(t:CaptureTarget)->bool{
+    if(!ValidId(t.Provider)||!ValidId(t.SourceId)||t.SourceGeneration<1||t.Kind<1||t.Kind>3||t.SourceWidth<1||t.SourceWidth>16384||t.SourceHeight<1||t.SourceHeight>16384||t.Width<1||t.Height<1||t.X<0||t.Y<0||t.Width>t.SourceWidth||t.Height>t.SourceHeight||t.X>t.SourceWidth-t.Width||t.Y>t.SourceHeight-t.Height){return false;}
+    if(t.Kind!=3&&(t.X!=0||t.Y!=0||t.Width!=t.SourceWidth||t.Height!=t.SourceHeight)){return false;}
+    return (t.Width as int64)*(t.Height as int64)<=4194304;
+}
+fn EmptyOutput()->VideoOutput{return new VideoOutput{Ok:false,Sequence:0,CaptureUs:0,Width:0,Height:0,Stride:0,MissingBefore:0,Data:Bytes.New(0)};}
+pub class RecorderSession {
+    private StateId:int32;private Provider:string;private SourceId:string;
+    private SourceGeneration:int64;private SessionGeneration:int64;
+    private W:int32;private H:int32;private FrameBytes:int32;
+    private SpeakerRequested:bool;private MicRequested:bool;private CountdownUs:int64;
+    private LastClock:int64;private Deadline:int64;private StartTime:int64;
+    private LastSequence:int64;private LastInputTime:int64;private LastTaken:int64;
+    private Dropped:int64;private Missing:int64;private PendingSequence:int64;
+    private PendingTime:int64;private Pending:bytes;
+    pub fn State()->int32{return self.StateId;}
+    pub fn Indicator()->bool{return self.StateId>=3&&self.StateId<=5;}
+    pub fn Generation()->int64{return self.SessionGeneration;}
+    pub fn DroppedFrames()->int64{return self.Dropped;}
+    pub fn MissingFrames()->int64{return self.Missing;}
+    pub fn PendingFrame()->bool{return self.PendingSequence>0;}
+    pub fn SpeakerEnabled()->bool{return self.StateId==5&&self.SpeakerRequested;}
+    pub fn MicrophoneEnabled()->bool{return self.StateId==5&&self.MicRequested;}
+    pub fn ReportPermission(report:PermissionReport)->bool{
+        if(self.StateId!=1||report.Provider!=self.Provider||report.SourceId!=self.SourceId||report.SourceGeneration!=self.SourceGeneration||report.SessionGeneration!=self.SessionGeneration){return false;}
+        if(!report.Video||report.Speaker!=self.SpeakerRequested||report.Microphone!=self.MicRequested){return false;}
+        self.StateId=2;return true;
+    }
+    pub fn Begin(generation:int64,now:int64)->bool{
+        if(self.StateId!=2||generation!=self.SessionGeneration||now<0||now>9223372036854775807-self.CountdownUs){return false;}
+        self.LastClock=now;self.Deadline=now+self.CountdownUs;self.StateId=3;return true;
+    }
+    pub fn Tick(generation:int64,now:int64)->bool{
+        if(self.StateId!=3||generation!=self.SessionGeneration||now<self.LastClock){return false;}
+        self.LastClock=now;if(now>=self.Deadline){self.StateId=4;}return true;
+    }
+    pub fn ConfirmStarted(generation:int64,now:int64)->bool{
+        if(self.StateId!=4||generation!=self.SessionGeneration||now<self.LastClock){return false;}
+        self.LastClock=now;self.StartTime=now;self.StateId=5;return true;
+    }
+    // Return 0 refusal, 1 accepted, 2 dropped newest (busy). Strict cursor
+    // advances only after a structurally admitted frame. No copy when busy.
+    pub fn Push(frame:VideoInput)->int32{
+        if(self.StateId!=5||frame.SessionGeneration!=self.SessionGeneration||frame.SourceGeneration!=self.SourceGeneration||frame.Sequence<=self.LastSequence||frame.CaptureUs<self.StartTime||frame.CaptureUs<self.LastInputTime||frame.Width!=self.W||frame.Height!=self.H||frame.Stride!=self.W*4||frame.Data.Len()!=self.FrameBytes){return 0;}
+        const gap=frame.Sequence-self.LastSequence-1;
+        if(self.Missing>9223372036854775807-gap||(self.PendingSequence>0&&self.Dropped==9223372036854775807)){return 0;}
+        self.Missing+=gap;self.LastSequence=frame.Sequence;self.LastInputTime=frame.CaptureUs;
+        if(self.PendingSequence>0){self.Dropped+=1;return 2;}
+        self.Pending=frame.Data.Slice(0,self.FrameBytes);self.PendingSequence=frame.Sequence;self.PendingTime=frame.CaptureUs-self.StartTime;return 1;
+    }
+    pub fn Take(generation:int64)->VideoOutput{
+        if(generation!=self.SessionGeneration||(self.StateId!=5&&self.StateId!=6)||self.PendingSequence<=0){return EmptyOutput();}
+        const seq=self.PendingSequence;const stamp=self.PendingTime;const gap=seq-self.LastTaken-1;const owned=self.Pending.Slice(0,self.FrameBytes);
+        self.Pending=Bytes.New(0);self.PendingSequence=0;self.PendingTime=0;self.LastTaken=seq;
+        return new VideoOutput{Ok:true,Sequence:seq,CaptureUs:stamp,Width:self.W,Height:self.H,Stride:self.W*4,MissingBefore:gap,Data:owned};
+    }
+    pub fn Stop(generation:int64)->bool{
+        if(generation!=self.SessionGeneration||self.StateId<2||self.StateId>5){return false;}
+        self.StateId=6;return true;
+    }
+    pub fn Revoke(generation:int64)->bool{
+        if(generation!=self.SessionGeneration||self.StateId<1||self.StateId>6){return false;}
+        self.Pending=Bytes.New(0);self.PendingSequence=0;self.PendingTime=0;self.StateId=7;return true;
+    }
+}
+pub fn NewRecorder(config:CaptureConfig)->RecorderSession{
+    const t=config.Target;var state:int32=0;var frameBytes:int32=0;var countdown:int64=0;
+    if(ValidTarget(t)&&config.SessionGeneration>0&&config.CountdownSeconds>=3&&config.CountdownSeconds<=9&&config.MaxFrameBytes>=4&&config.MaxFrameBytes<=16777216){
+        const n=(t.Width as int64)*(t.Height as int64)*4;
+        if(n<=(config.MaxFrameBytes as int64)){frameBytes=n as int32;countdown=(config.CountdownSeconds as int64)*1000000;state=1;}
+    }
+    return new RecorderSession{StateId:state,Provider:t.Provider,SourceId:t.SourceId,SourceGeneration:t.SourceGeneration,SessionGeneration:config.SessionGeneration,W:t.Width,H:t.Height,FrameBytes:frameBytes,SpeakerRequested:config.Speaker,MicRequested:config.Microphone,CountdownUs:countdown,LastClock:0,Deadline:0,StartTime:0,LastSequence:0,LastInputTime:0,LastTaken:0,Dropped:0,Missing:0,PendingSequence:0,PendingTime:0,Pending:Bytes.New(0)};
+}
