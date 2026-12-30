@@ -5,7 +5,7 @@ fn Config()->Recorder.CaptureConfig{
 fn Report()->Recorder.PermissionReport{return new Recorder.PermissionReport{Provider:"synthetic",SourceId:"fixture",SourceGeneration:4,SessionGeneration:8,Video:true,Speaker:true,Microphone:false};}
 fn Input(seq:int64,time:int64,value:int32)->Recorder.VideoInput{
     const data=Bytes.New(24);for i in 0..24{data[i]=value+i;}
-    return new Recorder.VideoInput{SourceGeneration:4,SessionGeneration:8,Sequence:seq,CaptureUs:time,Width:3,Height:2,Stride:12,Data:data};
+    return new Recorder.VideoInput{SourceGeneration:4,SessionGeneration:8,SegmentGeneration:1,Sequence:seq,CaptureUs:time,Width:3,Height:2,Stride:12,Data:data};
 }
 @Test fn PermissionCountdownStop(){
     const s=Recorder.NewRecorder(Config());AssertEq(s.State(),1);Assert(!s.Indicator());Assert(!s.Begin(8,10));
@@ -29,4 +29,18 @@ fn Input(seq:int64,time:int64,value:int32)->Recorder.VideoInput{
     const s=Recorder.NewRecorder(Config());Assert(s.ReportPermission(Report()));Assert(s.Begin(8,0));Assert(s.Tick(8,3000000));Assert(s.ConfirmStarted(8,3000000));
     const malformed=Input(1,3000001,0);malformed.Stride=13;AssertEq(s.Push(malformed),0);malformed.Stride=12;malformed.SourceGeneration=3;AssertEq(s.Push(malformed),0);AssertEq(s.Push(Input(1,3000001,0)),1);
     Assert(!s.Revoke(7));Assert(s.Revoke(8));AssertEq(s.State(),7);Assert(!s.PendingFrame());Assert(!s.Take(8).Ok);Assert(!s.Indicator());AssertEq(s.Push(Input(2,3000002,1)),0);
+}
+@Test fn PauseResumeExactSegmentAndClock(){
+    const s=Recorder.NewRecorder(Config());Assert(s.ReportPermission(Report()));Assert(s.Begin(8,0));Assert(s.Tick(8,3000000));Assert(s.ConfirmStarted(8,3000000));AssertEq(s.Segment(),1);
+    AssertEq(s.Push(Input(1,3000100,1)),1);Assert(!s.Pause(8,3000099));Assert(s.Pause(8,3000200));AssertEq(s.State(),8);Assert(s.Indicator());Assert(!s.SpeakerEnabled());AssertEq(s.Push(Input(2,3000201,2)),0);
+    const pre=s.Take(8);Assert(pre.Ok);AssertEq(pre.SegmentGeneration,1);AssertEq(pre.SourceGeneration,4);AssertEq(pre.SessionGeneration,8);AssertEq(pre.SourceCaptureUs,3000100);AssertEq(pre.CaptureUs,100);AssertEq(pre.Provider,"synthetic");AssertEq(pre.SourceId,"fixture");
+    Assert(!s.Resume(8,3000199));Assert(s.Resume(8,3001000));AssertEq(s.State(),9);AssertEq(s.Segment(),2);Assert(s.Indicator());Assert(!s.SpeakerEnabled());
+    Assert(!s.ConfirmResumed(8,1,3001200));Assert(!s.ConfirmResumed(8,2,3000999));const wrong=Input(2,3001200,2);wrong.SegmentGeneration=2;AssertEq(s.Push(wrong),0);
+    Assert(s.ConfirmResumed(8,2,3001200));Assert(s.SpeakerEnabled());AssertEq(s.Push(Input(2,3001200,2)),0);wrong.CaptureUs=3001199;AssertEq(s.Push(wrong),0);wrong.CaptureUs=3001250;AssertEq(s.Push(wrong),1);
+    const post=s.Take(8);Assert(post.Ok);AssertEq(post.SegmentGeneration,2);AssertEq(post.CaptureUs,250);AssertEq(post.SourceCaptureUs,3001250);AssertEq(post.MissingBefore,0);
+    Assert(s.Pause(8,3001300));Assert(s.Resume(8,3001400));Assert(s.ConfirmResumed(8,3,3001500));const newest=Input(3,3001550,3);newest.SegmentGeneration=3;AssertEq(s.Push(newest),1);const third=s.Take(8);AssertEq(third.CaptureUs,350);AssertEq(third.SegmentGeneration,3);AssertEq(s.MissingFrames(),0);AssertEq(s.DroppedFrames(),0);Assert(s.Stop(8));Assert(!s.Indicator());
+}
+@Test fn PauseRevokeAndExtremeClock(){
+    const s=Recorder.NewRecorder(Config());Assert(s.ReportPermission(Report()));Assert(s.Begin(8,9223372036851775807));Assert(s.Tick(8,9223372036854775807));Assert(s.ConfirmStarted(8,9223372036854775807));
+    AssertEq(s.Push(Input(1,9223372036854775807,1)),1);Assert(s.Pause(8,9223372036854775807));Assert(s.Resume(8,9223372036854775807));Assert(s.Revoke(8));AssertEq(s.State(),7);Assert(!s.Indicator());Assert(!s.Take(8).Ok);Assert(!s.ConfirmResumed(8,2,9223372036854775807));
 }
