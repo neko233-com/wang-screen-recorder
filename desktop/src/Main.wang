@@ -1,0 +1,15 @@
+import Recorder;
+import "./Desktop.wang" as Desktop;
+import "./Panel.wang" as Panel;
+import "./Overlay.wang" as Overlay;
+// Honest diagnostic CLI: no selection dialog, native capture or user files.
+fn main(){
+    const target=new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"diagnostic",SourceGeneration:1,Kind:1,SourceWidth:2,SourceHeight:2,X:0,Y:0,Width:2,Height:2};
+    const config=new Recorder.CaptureConfig{Target:target,SessionGeneration:1,CountdownSeconds:3,MaxFrameBytes:16,Speaker:false,Microphone:false};
+    const app=Desktop.NewDesktop(config,250000);const status=app.Status();
+    AssertEq(status.State,1);Assert(!status.NativeCaptureAvailable);Assert(!status.VisibleWindowAvailable);
+    const options=new Panel.PanelOptions{TargetKind:1,SpeakerSelected:false,MicSelected:false,OverlaySelected:false,SourceWidth:2,SourceHeight:2,CountdownUs:0};
+    const cue=new Overlay.OverlayCue{Ok:false,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};
+    const panel=Panel.BuildPanel(status,options,cue);Assert(panel.Ok());const frame=panel.Render(100000);Assert(frame.Ok&&frame.Data.Len()==64000);
+    Io.Println("wang-screen-recorder desktop diagnostic: synthetic controller only; native capture unavailable");
+}

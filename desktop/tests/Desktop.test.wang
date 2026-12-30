@@ -1,0 +1,17 @@
+import Recorder;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Overlay.wang" as Overlay;
+fn Config()->Recorder.CaptureConfig{return new Recorder.CaptureConfig{Target:new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"app",SourceGeneration:2,Kind:3,SourceWidth:7,SourceHeight:5,X:1,Y:1,Width:4,Height:3},SessionGeneration:8,CountdownSeconds:3,MaxFrameBytes:48,Speaker:false,Microphone:false};}
+fn Click(x:int32,y:int32,us:int64)->Overlay.OverlayInput{return new Overlay.OverlayInput{Kind:1,X:x,Y:y,Action:0,CaptureUs:us};}
+@Test fn ExplicitStartAndOverlay(){
+    const app=Desktop.NewDesktop(Config(),250000);const first=app.Status();AssertEq(first.State,1);Assert(!first.Indicator);Assert(!first.NativeCaptureAvailable);Assert(!first.VisibleWindowAvailable);Assert(!first.PreviewAvailable);
+    Assert(!app.EnableOwnAppOverlay(8,true));Assert(!app.OfferOwnAppAction(8,Click(1,1,0),1));
+    Assert(app.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"app",SourceGeneration:2,SessionGeneration:8,Video:true,Speaker:false,Microphone:false}));Assert(app.Status().CanStart);Assert(app.Begin(8,0));Assert(app.Status().Indicator);Assert(app.Tick(8,3000000));Assert(app.ConfirmStarted(8,3000000));
+    Assert(!app.EnableOwnAppOverlay(8,false));Assert(app.EnableOwnAppOverlay(8,true));Assert(!app.OfferOwnAppAction(8,Click(4,1,0),1));Assert(app.OfferOwnAppAction(8,Click(3,2,0),1));
+    const a=app.CurrentOverlay(8,125000);Assert(a.Ok);AssertEq(a.X,3);AssertEq(a.Y,2);AssertEq(a.RemainingUs,125000);Assert(!app.CurrentOverlay(8,250000).Ok);Assert(!app.CurrentOverlay(8,125000).Ok);
+    Assert(!app.OfferOwnAppAction(8,Click(1,1,249999),2));Assert(app.OfferOwnAppAction(8,Click(1,1,250000),2));Assert(app.Stop(8));Assert(!app.CurrentOverlay(8,250001).Ok);Assert(!app.OfferOwnAppAction(8,Click(1,1,250001),3));Assert(!app.Status().Indicator);
+}
+@Test fn SemanticOnlyAndDisable(){
+    const o=Overlay.NewOverlay(3,7,5,100000);Assert(!o.Offer(3,Click(1,1,10),1));Assert(o.Enable(3,true));
+    const action=new Overlay.OverlayInput{Kind:3,X:0,Y:0,Action:9,CaptureUs:10};Assert(!o.Offer(3,action,1));action.Action=2;Assert(!o.Offer(2,action,1));Assert(o.Offer(3,action,1));AssertEq(o.At(3,11).Action,2);Assert(o.Disable(3));Assert(!o.At(3,11).Ok);Assert(o.Enable(3,true));Assert(!o.Offer(3,action,1));Assert(!o.Offer(3,Click(0,0,9223372036854775807),2));Assert(o.Offer(3,Click(0,0,12),2));Assert(o.At(3,12).Ok);
+}

@@ -1,0 +1,16 @@
+version = 3
+
+[[packages]]
+name = "Paint"
+git = "https://github.com/neko233-com/wang-gui"
+selector = "tag"
+tag = "drawlist-v0.2.0"
+subdir = "drawlist"
+commit = "04dbca45702e3a9f7bfe54e6d864028c843f3e98"
+
+[[packages]]
+name = "Recorder"
+git = "https://github.com/neko233-com/wang-screen-recorder"
+selector = "tag"
+tag = "v0.1.0"
+commit = "f73e5fb9b2a76a49a72a0590ae218b34b2e47553"

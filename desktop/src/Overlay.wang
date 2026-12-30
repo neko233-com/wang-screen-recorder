@@ -1,0 +1,41 @@
+// Pure visual overlay state, for app-owned authorized interaction only.
+// No raw key names, text, global hooks, clipboard, or OS event APIs.
+// CaptureUs is RELATIVE to the recording epoch, identical to delivered frame time.
+// Semantic visual actions: 1 pointer press, 2 pointer release, 3 app action.
+pub class OverlayInput {Kind:int32;X:int32;Y:int32;Action:int32;CaptureUs:int64;}
+pub class OverlayCue {
+    Ok:bool;Kind:int32;X:int32;Y:int32;Action:int32;CaptureUs:int64;RemainingUs:int64;
+}
+fn Empty()->OverlayCue{return new OverlayCue{Ok:false,Kind:0,X:0,Y:0,Action:0,CaptureUs:0,RemainingUs:0};}
+pub class OverlayState {
+    private Valid:bool;private Enabled:bool;private Generation:int64;
+    private Width:int32;private Height:int32;private HoldUs:int64;
+    private LatestUs:int64;private Kind:int32;private X:int32;private Y:int32;private Action:int32;
+    private Expiry:int64;private LastSequence:int64;private LastRenderUs:int64;
+    pub fn Ready()->bool{return self.Valid;}
+    pub fn Enable(generation:int64,approved:bool)->bool{
+        if(!self.Valid||generation!=self.Generation||!approved){return false;}self.Enabled=true;return true;
+    }
+    pub fn Disable(generation:int64)->bool{
+        if(!self.Valid||generation!=self.Generation){return false;}
+        self.Enabled=false;self.Kind=0;self.X=0;self.Y=0;self.Action=0;self.Expiry=0;return true;
+    }
+    // The caller must be the admitted own-app semantic input producer. No
+    // subsystem accepts OS keycodes, text, device identifiers, or global coords.
+    pub fn Offer(generation:int64,event:OverlayInput,sequence:int64)->bool{
+        if(!self.Valid||!self.Enabled||generation!=self.Generation||sequence<=self.LastSequence||event.CaptureUs<0||event.CaptureUs<self.LatestUs||event.CaptureUs<self.LastRenderUs||event.CaptureUs>9223372036854775807-self.HoldUs||event.Kind<1||event.Kind>3){return false;}
+        if(event.Kind==3){if(event.Action<1||event.Action>8||event.X!=0||event.Y!=0){return false;}}
+        else if(event.Action!=0||event.X<0||event.X>=self.Width||event.Y<0||event.Y>=self.Height){return false;}
+        self.LatestUs=event.CaptureUs;self.LastSequence=sequence;self.Kind=event.Kind;self.Action=event.Action;self.X=event.X;self.Y=event.Y;self.Expiry=event.CaptureUs+self.HoldUs;return true;
+    }
+    pub fn At(generation:int64,captureUs:int64)->OverlayCue{
+        if(!self.Valid||!self.Enabled||generation!=self.Generation||captureUs<self.LatestUs||captureUs<self.LastRenderUs){return Empty();}
+        self.LastRenderUs=captureUs;
+        if(self.Kind==0||captureUs>=self.Expiry){return Empty();}
+        return new OverlayCue{Ok:true,Kind:self.Kind,X:self.X,Y:self.Y,Action:self.Action,CaptureUs:self.LatestUs,RemainingUs:self.Expiry-captureUs};
+    }
+}
+pub fn NewOverlay(generation:int64,width:int32,height:int32,holdUs:int64)->OverlayState{
+    const valid=generation>0&&width>0&&width<=16384&&height>0&&height<=16384&&holdUs>=100000&&holdUs<=2000000;
+    return new OverlayState{Valid:valid,Enabled:false,Generation:generation,Width:width,Height:height,HoldUs:holdUs,LatestUs:0,Kind:0,X:0,Y:0,Action:0,Expiry:0,LastSequence:0,LastRenderUs:0};
+}

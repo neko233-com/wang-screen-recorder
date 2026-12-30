@@ -1,0 +1,41 @@
+// Desktop presentation/controller contract. One existing pure recorder owner;
+// no platform window/capture activation, raw handles, hotkeys or external process.
+import Recorder;
+import "./Overlay.wang" as Overlay;
+pub class DesktopStatus {
+    State:int32;Indicator:bool;CanStart:bool;CanStop:bool;CanTake:bool;
+    SpeakerActive:bool;MicActive:bool;DroppedFrames:int64;MissingFrames:int64;
+    PreviewAvailable:bool;NativeCaptureAvailable:bool;VisibleWindowAvailable:bool;
+}
+pub class DesktopSession {
+    private Session:Recorder.RecorderSession;private Visual:Overlay.OverlayState;
+    pub fn Status()->DesktopStatus{
+        const state=self.Session.State();
+        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:state>=2&&state<=5,CanTake:self.Session.PendingFrame(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
+    }
+    pub fn ReportPermission(report:Recorder.PermissionReport)->bool{return self.Session.ReportPermission(report);}
+    pub fn Begin(generation:int64,now:int64)->bool{return self.Session.Begin(generation,now);}
+    pub fn Tick(generation:int64,now:int64)->bool{return self.Session.Tick(generation,now);}
+    pub fn ConfirmStarted(generation:int64,now:int64)->bool{return self.Session.ConfirmStarted(generation,now);}
+    pub fn PushSynthetic(frame:Recorder.VideoInput)->int32{return self.Session.Push(frame);}
+    pub fn Take(generation:int64)->Recorder.VideoOutput{return self.Session.Take(generation);}
+    pub fn EnableOwnAppOverlay(generation:int64,approved:bool)->bool{
+        if(self.Session.State()!=5){return false;}return self.Visual.Enable(generation,approved);
+    }
+    pub fn DisableOverlay(generation:int64)->bool{return self.Visual.Disable(generation);}
+    pub fn OfferOwnAppAction(generation:int64,event:Overlay.OverlayInput,sequence:int64)->bool{
+        if(self.Session.State()!=5){return false;}return self.Visual.Offer(generation,event,sequence);
+    }
+    pub fn CurrentOverlay(generation:int64,us:int64)->Overlay.OverlayCue{return self.Visual.At(generation,us);}
+    pub fn Stop(generation:int64)->bool{
+        if(!self.Session.Stop(generation)){return false;}self.Visual.Disable(generation);return true;
+    }
+    pub fn Revoke(generation:int64)->bool{
+        if(!self.Session.Revoke(generation)){return false;}self.Visual.Disable(generation);return true;
+    }
+}
+pub fn NewDesktop(config:Recorder.CaptureConfig,overlayHoldUs:int64)->DesktopSession{
+    const visual=Overlay.NewOverlay(config.SessionGeneration,config.Target.Width,config.Target.Height,overlayHoldUs);
+    const session=Recorder.NewRecorder(config);
+    return new DesktopSession{Session:session,Visual:visual};
+}

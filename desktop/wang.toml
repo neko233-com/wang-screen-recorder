@@ -1,0 +1,10 @@
+[package]
+name = "wang-screen-recorder-desktop"
+version = "0.1.0"
+entry = "src/Main.wang"
+description = "Desktop diagnostic/controller profile; no native capture yet"
+authors = ["Neko"]
+
+[dependencies]
+Recorder = { git = "https://github.com/neko233-com/wang-screen-recorder", tag = "v0.1.0" }
+Paint = { git_package = { origin = "https://github.com/neko233-com/wang-gui", tag = "drawlist-v0.2.0", subdir = "drawlist" } }
