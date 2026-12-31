@@ -1,0 +1,12 @@
+[package]
+name = "wang-screen-recorder-clip"
+version = "0.1.0"
+entry = "src/Clip.wang"
+description = "Explicit owned delivered synthetic video-only clip export; no native capture"
+authors = ["Neko"]
+
+[dependencies]
+Recorder = { git = "https://github.com/neko233-com/wang-screen-recorder", tag = "v0.2.0" }
+Av = { git = "https://github.com/neko233-com/wang-av", tag = "v0.14.0" }
+WangImage = { git = "https://github.com/neko233-com/wang-image", tag = "v0.4.0" }
+Paint = { git_package = { origin = "https://github.com/neko233-com/wang-gui", tag = "drawlist-v0.2.0", subdir = "drawlist" } }

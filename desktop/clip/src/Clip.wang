@@ -1,0 +1,65 @@
+// Explicit bounded video-only clip from supplied detached recorder frames.
+// Public metadata is structurally checked, never native source permission.
+import Recorder;
+import Av;
+import FileSystem;
+pub class ClipSelection {
+    SourceId:string;SourceGeneration:int64;SessionGeneration:int64;
+    FirstSegment:int64;LastSegment:int64;FirstSequence:int64;StartUs:int64;
+    Width:int32;Height:int32;FpsNumerator:int32;FpsDenominator:int32;MatteRgb:int64;
+}
+pub class EncodedClip {
+    Ok:bool;Error:string;Data:bytes;Width:int32;Height:int32;FrameCount:int32;
+    FirstSequence:int64;FirstSegment:int64;LastSegment:int64;StartUs:int64;DurationUs:int64;
+}
+fn Bad(code:string)->EncodedClip{return new EncodedClip{Ok:false,Error:code.AsBytes().AsString(),Data:Bytes.New(0),Width:0,Height:0,FrameCount:0,FirstSequence:0,FirstSegment:0,LastSegment:0,StartUs:0,DurationUs:0};}
+fn ValidId(v:string)->bool{
+    if(v.Len()<1||v.Len()>128){return false;}const b=v.AsBytes();if(b.Len()<1||b.Len()>128){return false;}
+    for i in 0..b.Len(){const c=b[i];if(!((c>=48&&c<=57)||(c>=65&&c<=90)||(c>=97&&c<=122)||c==45||c==46||c==95)){return false;}}return true;
+}
+// At most 16 frames, denominator <=1001, so multiplication is bounded.
+fn Boundary(i:int64,rate:int64,scale:int64)->int64{return i*1000000*scale/rate;}
+pub fn EncodeDeliveredClip(frames:[Recorder.VideoOutput],c:ClipSelection,maxRawBytes:int64,maxOutputBytes:int32)->EncodedClip{
+    const count=frames.Len() as int64;const rate=c.FpsNumerator as int64;const scale=c.FpsDenominator as int64;
+    if(count<1||count>16||!ValidId(c.SourceId)||c.SourceGeneration<1||c.SessionGeneration<1||c.FirstSegment<1||c.LastSegment<c.FirstSegment||c.FirstSequence<1||c.FirstSequence>9223372036854775807-count+1||c.StartUs<0||c.Width<1||c.Width>4096||c.Height<1||c.Height>4096||rate<1||scale<1||scale>1001||rate>240*scale||rate<scale||c.MatteRgb<0||c.MatteRgb>16777215||maxRawBytes<4||maxRawBytes>16777216||maxOutputBytes<232||maxOutputBytes>8388608){return Bad("ClipConfiguration");}
+    const size=(c.Width as int64)*(c.Height as int64)*4;if(size>maxRawBytes/count){return Bad("RawLimit");}
+    // Minimum RGB payload bounds collection work; AV alone checks exact RIFF
+    // framing, row padding and index capacity before its output allocation.
+    if((size/4)*3>maxOutputBytes as int64/count){return Bad("OutputLimit");}
+    const duration=Boundary(count,rate,scale);if(duration<1||c.StartUs>9223372036854775807-duration){return Bad("TimelineLimit");}
+    // AV exact output is checked by the sole codec before its allocation.
+    // This preflight checks complete source metadata before collecting data.
+    var priorSegment:int64=c.FirstSegment;var priorSource:int64=0;var priorTime:int64=0;
+    for i in 0..frames.Len(){
+        const f=frames[i];const expected=c.StartUs+Boundary(i as int64,rate,scale);
+        if(!f.Ok||f.Provider!="synthetic"||f.SourceId!=c.SourceId||f.SourceGeneration!=c.SourceGeneration||f.SessionGeneration!=c.SessionGeneration||f.Sequence!=c.FirstSequence+(i as int64)||f.MissingBefore!=0||f.Width!=c.Width||f.Height!=c.Height||f.Stride!=c.Width*4||f.Data.Len() as int64!=size||f.CaptureUs!=expected||f.SourceCaptureUs<f.CaptureUs||f.SegmentGeneration<1||f.SegmentGeneration>c.LastSegment){return Bad("FrameIdentityOrFormat");}
+        if(i==0){if(f.SegmentGeneration!=c.FirstSegment){return Bad("SegmentMismatch");}}
+        else{
+            if(f.SegmentGeneration<priorSegment||f.SegmentGeneration-priorSegment>1||f.SourceCaptureUs<priorSource){return Bad("SegmentOrClock");}
+            const sourceDelta=f.SourceCaptureUs-priorSource;const relativeDelta=f.CaptureUs-priorTime;
+            if(sourceDelta<relativeDelta||(f.SegmentGeneration==priorSegment&&sourceDelta!=relativeDelta)){return Bad("SegmentOrClock");}
+        }
+        priorSegment=f.SegmentGeneration;priorSource=f.SourceCaptureUs;priorTime=f.CaptureUs;
+    }
+    if(priorSegment!=c.LastSegment){return Bad("SegmentMismatch");}
+    const pixels:[bytes]=[];for i in 0..frames.Len(){pixels.Insert(pixels.Len(),frames[i].Data.Slice(0,frames[i].Data.Len()));}
+    const avi=Av.EncodeAviRgb24(pixels,c.Width,c.Height,c.FpsNumerator,c.FpsDenominator,c.MatteRgb,maxOutputBytes);
+    if(!avi.Ok){return Bad(avi.Error);}if(avi.Width!=c.Width||avi.Height!=c.Height||avi.FrameCount!=frames.Len()||avi.FpsNumerator!=c.FpsNumerator||avi.FpsDenominator!=c.FpsDenominator||avi.Data.Len()<232||avi.Data.Len()>maxOutputBytes){return Bad("CodecReceipt");}
+    return new EncodedClip{Ok:true,Error:"",Data:avi.Data,Width:c.Width,Height:c.Height,FrameCount:frames.Len(),FirstSequence:c.FirstSequence,FirstSegment:c.FirstSegment,LastSegment:c.LastSegment,StartUs:c.StartUs,DurationUs:duration};
+}
+// ASCII single leaf, the stock atomic-new sink owns path/collision checking.
+pub fn ValidAviLeaf(name:string)->bool{
+    if(name.Len()<5||name.Len()>96||name.Substr(name.Len()-4,4)!=".avi"){return false;}
+    const stem=name.Substr(0,name.Len()-4);const allowed="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    for i in 0..stem.Len(){if(!allowed.Contains(stem.Substr(i,1))){return false;}}
+    const upper=stem.ToUpper();if(upper=="CON"||upper=="PRN"||upper=="AUX"||upper=="NUL"){return false;}
+    if(upper.Len()==4&&(upper.Substr(0,3)=="COM"||upper.Substr(0,3)=="LPT")&&"123456789".Contains(upper.Substr(3,1))){return false;}return true;
+}
+pub class ClipReceipt {Ok:bool;Error:string;FileName:string;ByteCount:int32;FrameCount:int32;StartUs:int64;DurationUs:int64;}
+fn Refuse(code:string)->ClipReceipt{return new ClipReceipt{Ok:false,Error:code.AsBytes().AsString(),FileName:"",ByteCount:0,FrameCount:0,StartUs:0,DurationUs:0};}
+pub fn SaveDeliveredClipNew(frames:[Recorder.VideoOutput],c:ClipSelection,name:string,maxRawBytes:int64,maxOutputBytes:int32)->ClipReceipt{
+    if(!ValidAviLeaf(name)){return Refuse("InvalidLeaf");}
+    const avi=EncodeDeliveredClip(frames,c,maxRawBytes,maxOutputBytes);if(!avi.Ok){return Refuse(avi.Error);}
+    const written=FileSystem.write_byte_buf_new_atomic_result(name,avi.Data);if(!Json.AsBool(Json.Get(written,"ok"))){return Refuse("OutputRefused:"+Json.AsString(Json.Get(written,"kind")));}
+    return new ClipReceipt{Ok:true,Error:"",FileName:name.AsBytes().AsString(),ByteCount:avi.Data.Len(),FrameCount:avi.FrameCount,StartUs:avi.StartUs,DurationUs:avi.DurationUs};
+}

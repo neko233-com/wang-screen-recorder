@@ -1,0 +1,44 @@
+version = 3
+
+[[packages]]
+name = "Av"
+git = "https://github.com/neko233-com/wang-av"
+selector = "tag"
+tag = "v0.14.0"
+commit = "0b0f2676575aa2a7f0dd9ba2adfd247a2aa75f8a"
+
+[[packages]]
+name = "ByteCodec"
+git = "https://github.com/neko233-com/wang-bytes"
+selector = "branch"
+tag = "main"
+commit = "e5fda831df8bcdfb8f518cdf58fb2223ad042fce"
+
+[[packages]]
+name = "WangJson"
+git = "https://github.com/neko233-com/wang-json"
+selector = "branch"
+tag = "main"
+commit = "773cb30ac82968053c8108b3193bffce6f522b84"
+
+[[packages]]
+name = "Paint"
+git = "https://github.com/neko233-com/wang-gui"
+selector = "tag"
+tag = "drawlist-v0.2.0"
+subdir = "drawlist"
+commit = "04dbca45702e3a9f7bfe54e6d864028c843f3e98"
+
+[[packages]]
+name = "Recorder"
+git = "https://github.com/neko233-com/wang-screen-recorder"
+selector = "tag"
+tag = "v0.2.0"
+commit = "750b511f698999c4324fe40831feaa15a700502a"
+
+[[packages]]
+name = "WangImage"
+git = "https://github.com/neko233-com/wang-image"
+selector = "tag"
+tag = "v0.4.0"
+commit = "090e12ac1c7f79f1e213aa447ae7b4938cc975dd"

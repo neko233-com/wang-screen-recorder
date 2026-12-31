@@ -1,0 +1,38 @@
+import "../src/Clip.wang" as Clip;
+import Recorder;
+import Paint;
+import WangImage;
+import FileSystem;
+fn OwnCrop(second:bool)->bytes{
+    const own=Paint.Create(4,3,0x112233,4,0);
+    if(second){Assert(own.Rectangle(1,1,1,1,0x00ffff,255));Assert(own.Rectangle(2,1,1,1,0xff00ff,255));Assert(own.Rectangle(1,2,1,1,0xffffff,255));Assert(own.Rectangle(2,2,1,1,0,255));}
+    else{Assert(own.Rectangle(1,1,1,1,0xff0000,255));Assert(own.Rectangle(2,1,1,1,0x00ff00,255));Assert(own.Rectangle(1,2,1,1,0x0000ff,255));Assert(own.Rectangle(2,2,1,1,0xffff00,255));}
+    const p=own.Packet();Assert(p.Ok);const full=Paint.RenderCpuV1(p.Data,4,3,100);Assert(full.Ok&&full.Data.Len()==48);const cropped=WangImage.CropRgba8(full.Data,4,3,1,1,2,2,12,16);Assert(cropped.Ok);
+    if(second){AssertEq(Crypto.HexEncode(cropped.Data),"00ffffffff00ffffffffffff000000ff");}
+    else{AssertEq(Crypto.HexEncode(cropped.Data),"ff0000ff00ff00ff0000ffffffff00ff");}return cropped.Data.Slice(0,cropped.Data.Len());
+}
+fn Input(segment:int64,seq:int64,us:int64,second:bool)->Recorder.VideoInput{return new Recorder.VideoInput{SourceGeneration:6,SessionGeneration:8,SegmentGeneration:segment,Sequence:seq,CaptureUs:us,Width:2,Height:2,Stride:8,Data:OwnCrop(second)};}
+fn FramesWithFault(fault:int32)->[Recorder.VideoOutput]{
+    const target=new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"owned-region",SourceGeneration:6,Kind:3,SourceWidth:4,SourceHeight:3,X:1,Y:1,Width:2,Height:2};
+    const config=new Recorder.CaptureConfig{Target:target,SessionGeneration:8,CountdownSeconds:3,MaxFrameBytes:16,Speaker:false,Microphone:false};const session=Recorder.NewRecorder(config);
+    Assert(session.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"owned-region",SourceGeneration:6,SessionGeneration:8,Video:true,Speaker:false,Microphone:false}));Assert(session.Begin(8,0));Assert(session.Tick(8,3000000));Assert(session.ConfirmStarted(8,3000000));
+    AssertEq(session.Push(Input(1,1,3000000,false)),1);const first=session.Take(8);Assert(first.Ok);AssertEq(first.CaptureUs,0);Assert(session.Pause(8,3050000));AssertEq(session.Push(Input(1,2,3100000,true)),0);Assert(session.Resume(8,3250000));Assert(session.ConfirmResumed(8,2,3300000));AssertEq(session.Push(Input(1,2,3350000,true)),0);AssertEq(session.Push(Input(2,2,3350000,true)),1);const second=session.Take(8);Assert(second.Ok);AssertEq(second.CaptureUs,100000);AssertEq(second.SourceCaptureUs,3350000);Assert(session.Stop(8));
+    if(fault==1){second.SessionGeneration=9;}if(fault==2){second.Provider="other";}if(fault==3){second.MissingBefore=1;}if(fault==4){second.Sequence=3;}if(fault==5){second.CaptureUs=100001;}if(fault==6){second.SourceCaptureUs=3099999;}if(fault==7){second.SegmentGeneration=3;}if(fault==8){second.Stride=9;}
+    const frames:[Recorder.VideoOutput]=[];frames.Insert(0,first);frames.Insert(1,second);return frames;
+}
+fn Frames()->[Recorder.VideoOutput]{return FramesWithFault(0);}
+fn Selection()->Clip.ClipSelection{return new Clip.ClipSelection{SourceId:"owned-region",SourceGeneration:6,SessionGeneration:8,FirstSegment:1,LastSegment:2,FirstSequence:1,StartUs:0,Width:2,Height:2,FpsNumerator:10,FpsDenominator:1,MatteRgb:0};}
+@Test fn RegionPauseStopClipExact(){
+    const f=Frames();const c=Selection();const avi=Clip.EncodeDeliveredClip(f,c,32,312);Assert(avi.Ok);AssertEq(avi.FrameCount,2);AssertEq(avi.Data.Len(),312);AssertEq(avi.DurationUs,200000);AssertEq(avi.StartUs,0);AssertEq(avi.FirstSequence,1);AssertEq(avi.FirstSegment,1);AssertEq(avi.LastSegment,2);
+    AssertEq(Crypto.HexEncode(avi.Data.Slice(232,248)),"ff000000ffff00000000ff00ff000000");AssertEq(Crypto.HexEncode(avi.Data.Slice(256,272)),"ffffff0000000000ffff00ff00ff0000");
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(avi.Data)),"3ca9a7d1b1be6eea87ab7522c19cd2682666e5887bd735094eee1fb5bd6cd7d8");AssertEq(Crypto.HexEncode(f[0].Data),"ff0000ff00ff00ff0000ffffffff00ff");
+}
+@Test fn ClipPreflightRejectsAllContradictions(){
+    const f=Frames();const c=Selection();Assert(!Clip.EncodeDeliveredClip(f,c,31,312).Ok);Assert(!Clip.EncodeDeliveredClip(f,c,32,311).Ok);Assert(!Clip.EncodeDeliveredClip(f,c,32,8388609).Ok);c.SourceId="other";Assert(!Clip.EncodeDeliveredClip(f,c,32,312).Ok);c.SourceId="owned-region";c.LastSegment=1;Assert(!Clip.EncodeDeliveredClip(f,c,32,312).Ok);c.LastSegment=2;
+    for fault in 1..9{const bad=FramesWithFault(fault);Assert(!Clip.EncodeDeliveredClip(bad,c,32,312).Ok);}Assert(Clip.EncodeDeliveredClip(f,c,32,312).Ok);
+}
+@Test fn ExplicitAtomicNewNoClobber(){
+    const f=Frames();const c=Selection();Assert(Clip.ValidAviLeaf("clip-proof.avi"));Assert(!Clip.ValidAviLeaf("../escape.avi"));Assert(!Clip.ValidAviLeaf("CON.avi"));Assert(!Clip.ValidAviLeaf("clip.AVI"));Assert(!Clip.ValidAviLeaf("a..avi"));Assert(!Clip.ValidAviLeaf(".avi"));
+    Assert(!FileSystem.exists("clip-proof.avi"));Assert(!Clip.SaveDeliveredClipNew(f,c,"../escape.avi",32,312).Ok);Assert(!Clip.SaveDeliveredClipNew(f,c,"clip-proof.avi",31,312).Ok);Assert(!FileSystem.exists("clip-proof.avi"));
+    const saved=Clip.SaveDeliveredClipNew(f,c,"clip-proof.avi",32,312);Assert(saved.Ok);AssertEq(saved.FileName,"clip-proof.avi");AssertEq(saved.ByteCount,312);AssertEq(saved.FrameCount,2);AssertEq(saved.DurationUs,200000);const stored=FileSystem.read_byte_buf("clip-proof.avi");AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(stored)),"3ca9a7d1b1be6eea87ab7522c19cd2682666e5887bd735094eee1fb5bd6cd7d8");Assert(!Clip.SaveDeliveredClipNew(f,c,"clip-proof.avi",32,312).Ok);AssertEq(Crypto.HexEncode(FileSystem.read_byte_buf("clip-proof.avi")),Crypto.HexEncode(stored));
+}
