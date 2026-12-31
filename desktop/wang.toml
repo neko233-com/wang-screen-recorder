@@ -1,6 +1,6 @@
 [package]
 name = "wang-screen-recorder-desktop"
-version = "0.2.0"
+version = "0.3.0"
 entry = "src/Main.wang"
 description = "Desktop diagnostic/controller profile; no native capture yet"
 authors = ["Neko"]
