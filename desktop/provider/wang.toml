@@ -1,0 +1,6 @@
+[package]
+name = "wang-screen-recorder-provider-contract"
+version = "0.1.0"
+entry = "src/Provider.wang"
+description = "Pure mock-only capture provider lifecycle correlation; native unavailable"
+authors = ["Neko"]

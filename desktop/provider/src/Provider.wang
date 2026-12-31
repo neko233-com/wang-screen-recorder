@@ -1,0 +1,137 @@
+// Mock-only provider command/callback correlation. Not native authorization.
+// Recorder owns delivered pixels, sequence and timeline; this gate owns no
+// OS handles, permission, native callback, bytes, clock, thread or file.
+pub const MockMode:int32=1;
+pub const NativeMode:int32=2;
+pub const Unavailable:int32=0;
+pub const Idle:int32=1;
+pub const Picking:int32=2;
+pub const Selected:int32=3;
+pub const Starting:int32=4;
+pub const Active:int32=5;
+pub const Pausing:int32=6;
+pub const Paused:int32=7;
+pub const Restarting:int32=8;
+pub const Stopping:int32=9;
+pub const Uncertain:int32=10;
+pub const Retired:int32=11;
+pub const Pick:int32=1;
+pub const Start:int32=2;
+pub const PauseStop:int32=3;
+pub const Restart:int32=4;
+pub const Stop:int32=5;
+pub const PickerSelected:int32=1;
+pub const PickerCancelled:int32=2;
+pub const PickerFailed:int32=3;
+pub const Display:int32=1;
+pub const Window:int32=2;
+pub const OsSelected:int32=3;
+pub const Started:int32=1;
+pub const Stopped:int32=2;
+pub const Failed:int32=3;
+pub const OutcomeUnknown:int32=4;
+const Max:int64=9223372036854775807;
+pub class ProviderCommand {
+    Ok:bool;Kind:int32;Request:int64;Selection:int64;RegionRevision:int64;Session:int64;Segment:int64;
+}
+pub class ProviderStatus {
+    Mode:int32;State:int32;NativeAvailable:bool;MockAvailable:bool;Indicator:bool;MayBeCapturing:bool;PublishAvailable:bool;Revoked:bool;
+    PendingKind:int32;PendingRequest:int64;Selection:int64;SelectionKind:int32;SourceWidth:int32;SourceHeight:int32;
+    RegionRevision:int64;X:int32;Y:int32;Width:int32;Height:int32;Session:int64;Segment:int64;
+}
+fn NoCommand()->ProviderCommand{return new ProviderCommand{Ok:false,Kind:0,Request:0,Selection:0,RegionRevision:0,Session:0,Segment:0};}
+pub class ProviderGate {
+    private ModeId:int32;private StateId:int32;private RequestHigh:int64;private SelectionHigh:int64;private RegionHigh:int64;private SessionHigh:int64;
+    private PendingKindId:int32;private PendingRequestId:int64;private SelectionId:int64;private KindId:int32;private SourceW:int32;private SourceH:int32;
+    private RegionId:int64;private X0:int32;private Y0:int32;private W:int32;private H:int32;private SessionId:int64;private SegmentId:int64;private RevokedId:bool;
+    fn ClearPending(){self.PendingKindId=0;self.PendingRequestId=0;}
+    fn ClearSelection(){self.SelectionId=0;self.KindId=0;self.SourceW=0;self.SourceH=0;self.RegionId=0;self.X0=0;self.Y0=0;self.W=0;self.H=0;}
+    fn Issue(kind:int32)->ProviderCommand{
+        if(self.ModeId!=MockMode||self.RequestHigh==Max){return NoCommand();}
+        self.RequestHigh+=1;self.PendingKindId=kind;self.PendingRequestId=self.RequestHigh;
+        return new ProviderCommand{Ok:true,Kind:kind,Request:self.PendingRequestId,Selection:self.SelectionId,RegionRevision:self.RegionId,Session:self.SessionId,Segment:self.SegmentId};
+    }
+    pub fn Status()->ProviderStatus{
+        const s=self.StateId;const indicator=s>=Starting&&s<=Uncertain;const active=indicator&&s!=Paused;
+        return new ProviderStatus{Mode:self.ModeId,State:s,NativeAvailable:false,MockAvailable:self.ModeId==MockMode,Indicator:indicator,MayBeCapturing:active,PublishAvailable:s==Active&&!self.RevokedId,Revoked:self.RevokedId,PendingKind:self.PendingKindId,PendingRequest:self.PendingRequestId,Selection:self.SelectionId,SelectionKind:self.KindId,SourceWidth:self.SourceW,SourceHeight:self.SourceH,RegionRevision:self.RegionId,X:self.X0,Y:self.Y0,Width:self.W,Height:self.H,Session:self.SessionId,Segment:self.SegmentId};
+    }
+    pub fn RequestPicker()->ProviderCommand{
+        if(self.ModeId!=MockMode||(self.StateId!=Idle&&self.StateId!=Retired)||self.RequestHigh==Max||self.SelectionHigh==Max||self.RegionHigh==Max){return NoCommand();}
+        self.ClearSelection();self.SessionId=0;self.SegmentId=0;self.RevokedId=false;self.StateId=Picking;return self.Issue(Pick);
+    }
+    // A picker terminal callback, not a native grant. Non-selection outcomes
+    // must carry no source metadata. The future adapter owns actual picker UI.
+    pub fn AcceptPicker(request:int64,outcome:int32,kind:int32,width:int32,height:int32)->bool{
+        if(self.ModeId!=MockMode||self.StateId!=Picking||self.PendingKindId!=Pick||request<1||request!=self.PendingRequestId){return false;}
+        if(outcome==PickerSelected){
+            if(kind<Display||kind>OsSelected||width<1||height<1||width>16384||height>16384||self.SelectionHigh==Max){return false;}
+            self.SelectionHigh+=1;self.SelectionId=self.SelectionHigh;self.KindId=kind;self.SourceW=width;self.SourceH=height;self.StateId=Selected;
+        }else if(outcome==PickerCancelled||outcome==PickerFailed){
+            if(kind!=0||width!=0||height!=0){return false;}self.StateId=Idle;
+        }else{return false;}
+        self.ClearPending();return true;
+    }
+    // Region is in integer source pixels, never global coordinates. Source
+    // extent can exceed the current bounded RGBA8 crop profile.
+    pub fn PrepareRegion(selection:int64,x:int32,y:int32,width:int32,height:int32,maxPixels:int64)->bool{
+        if(self.ModeId!=MockMode||self.StateId!=Selected||selection<1||selection!=self.SelectionId||self.RegionHigh==Max||x<0||y<0||width<1||height<1||width>self.SourceW||height>self.SourceH||x>self.SourceW-width||y>self.SourceH-height||maxPixels<1||maxPixels>4194304||(width as int64)*(height as int64)>maxPixels){return false;}
+        self.RegionHigh+=1;self.RegionId=self.RegionHigh;self.X0=x;self.Y0=y;self.W=width;self.H=height;return true;
+    }
+    pub fn DiscardSelection(selection:int64)->bool{
+        if(self.ModeId!=MockMode||self.StateId!=Selected||selection<1||selection!=self.SelectionId){return false;}self.ClearSelection();self.StateId=Idle;return true;
+    }
+    pub fn RequestStart(selection:int64,region:int64)->ProviderCommand{
+        if(self.ModeId!=MockMode||self.StateId!=Selected||selection<1||selection!=self.SelectionId||region<1||region!=self.RegionId||self.RequestHigh>=Max-1||self.SessionHigh==Max){return NoCommand();}
+        self.SessionHigh+=1;self.SessionId=self.SessionHigh;self.SegmentId=1;self.StateId=Starting;return self.Issue(Start);
+    }
+    pub fn RequestPause(session:int64,segment:int64)->ProviderCommand{
+        if(self.ModeId!=MockMode||self.StateId!=Active||session<1||session!=self.SessionId||segment!=self.SegmentId||self.RequestHigh>=Max-1){return NoCommand();}
+        self.StateId=Pausing;return self.Issue(PauseStop);
+    }
+    pub fn RequestResume(session:int64,segment:int64)->ProviderCommand{
+        if(self.ModeId!=MockMode||self.StateId!=Paused||session<1||session!=self.SessionId||segment!=self.SegmentId||self.SegmentId==Max||self.RequestHigh>=Max-1||self.RevokedId){return NoCommand();}
+        self.SegmentId+=1;self.StateId=Restarting;return self.Issue(Restart);
+    }
+    // Supersedes in-flight start/pause/restart; the real adapter must ensure
+    // that a late start is stopped before it issues terminal stop success.
+    // Failure/unknown does not clear the indicator; explicit new stop can retry.
+    pub fn RequestStop(session:int64,segment:int64,revoke:bool)->ProviderCommand{
+        const s=self.StateId;if(self.ModeId!=MockMode||s<Starting||s>Uncertain||s==Stopping||session<1||session!=self.SessionId||segment!=self.SegmentId||self.RequestHigh==Max){return NoCommand();}
+        if(revoke){self.RevokedId=true;}self.StateId=Stopping;return self.Issue(Stop);
+    }
+    // A revoke while a stop is already outstanding must not issue a second
+    // provider stop or retire the first; publication was already blocked.
+    pub fn RevokePendingStop(session:int64,segment:int64)->bool{
+        if(self.ModeId!=MockMode||self.StateId!=Stopping||self.PendingKindId!=Stop||session<1||session!=self.SessionId||segment!=self.SegmentId||self.RevokedId){return false;}
+        self.RevokedId=true;return true;
+    }
+    // No detached command is treated as authority. Callbacks are still
+    // caller-supplied synthetic observations; state checks only correlation.
+    pub fn AcceptOperation(request:int64,kind:int32,selection:int64,region:int64,session:int64,segment:int64,outcome:int32)->bool{
+        if(self.ModeId!=MockMode||request<1||request!=self.PendingRequestId||kind!=self.PendingKindId||selection<1||selection!=self.SelectionId||region<1||region!=self.RegionId||session<1||session!=self.SessionId||segment<1||segment!=self.SegmentId){return false;}
+        const s=self.StateId;
+        if((s==Starting&&kind==Start)||(s==Restarting&&kind==Restart)){
+            if(outcome==Started){self.StateId=Active;}
+            else if(outcome==Failed||outcome==OutcomeUnknown){self.StateId=Uncertain;}
+            else{return false;}
+        }else if(s==Pausing&&kind==PauseStop){
+            if(outcome==Stopped){self.StateId=Paused;}
+            else if(outcome==Failed||outcome==OutcomeUnknown){self.StateId=Uncertain;}
+            else{return false;}
+        }else if(s==Stopping&&kind==Stop){
+            if(outcome==Stopped){self.StateId=Retired;self.ClearSelection();self.SessionId=0;self.SegmentId=0;}
+            else if(outcome==Failed||outcome==OutcomeUnknown){self.StateId=Uncertain;}
+            else{return false;}
+        }else{return false;}
+        self.ClearPending();return true;
+    }
+    // Structural admission query only; Recorder separately owns bytes,
+    // frame sequence, clocks, backpressure, and consent report contract.
+    pub fn CanPublishFrame(selection:int64,region:int64,session:int64,segment:int64,width:int32,height:int32)->bool{
+        return self.ModeId==MockMode&&self.StateId==Active&&!self.RevokedId&&selection>0&&selection==self.SelectionId&&region>0&&region==self.RegionId&&session>0&&session==self.SessionId&&segment>0&&segment==self.SegmentId&&width==self.W&&height==self.H;
+    }
+}
+pub fn NewProviderGate(mode:int32)->ProviderGate{
+    var state:int32=Unavailable;if(mode==MockMode){state=Idle;}
+    return new ProviderGate{ModeId:mode,StateId:state,RequestHigh:0,SelectionHigh:0,RegionHigh:0,SessionHigh:0,PendingKindId:0,PendingRequestId:0,SelectionId:0,KindId:0,SourceW:0,SourceH:0,RegionId:0,X0:0,Y0:0,W:0,H:0,SessionId:0,SegmentId:0,RevokedId:false};
+}
