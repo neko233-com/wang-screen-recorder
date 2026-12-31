@@ -1,0 +1,35 @@
+import Recorder;
+import Paint;
+import "../src/Desktop.wang" as Desktop;
+import "../src/Panel.wang" as Panel;
+import "../src/Overlay.wang" as Overlay;
+fn NewApp(g:int64)->Desktop.DesktopSession{
+    const target=new Recorder.CaptureTarget{Provider:"synthetic",SourceId:"owned-app",SourceGeneration:4,Kind:3,SourceWidth:7,SourceHeight:5,X:1,Y:1,Width:3,Height:2};
+    const config=new Recorder.CaptureConfig{Target:target,SessionGeneration:g,CountdownSeconds:3,MaxFrameBytes:24,Speaker:false,Microphone:false};return Desktop.NewDesktop(config,250000);
+}
+fn Activate(g:int64)->Desktop.DesktopSession{
+    const app=NewApp(g);Assert(app.ReportPermission(new Recorder.PermissionReport{Provider:"synthetic",SourceId:"owned-app",SourceGeneration:4,SessionGeneration:g,Video:true,Speaker:false,Microphone:false}));Assert(app.Begin(g,0));Assert(app.Tick(g,3000000));Assert(app.ConfirmStarted(g,3000000));return app;
+}
+// Own synthetic application frame is genuinely rendered by the existing
+// DrawList authority before entering Recorder, and compared to literal RGBA.
+fn Expected()->bytes{return Crypto.HexDecodeBytes("ff0000ff00ff00ff0000ffffffff00ff00ffffffff00ffff");}
+fn Fixture()->bytes{
+    const own=Paint.Create(3,2,0,6,0);Assert(own.Rectangle(0,0,1,1,0xff0000,255));Assert(own.Rectangle(1,0,1,1,0x00ff00,255));Assert(own.Rectangle(2,0,1,1,0x0000ff,255));Assert(own.Rectangle(0,1,1,1,0xffff00,255));Assert(own.Rectangle(1,1,1,1,0x00ffff,255));Assert(own.Rectangle(2,1,1,1,0xff00ff,255));const packet=own.Packet();Assert(packet.Ok);const source=Paint.RenderCpuV1(packet.Data,3,2,100);Assert(source.Ok);AssertEq(Crypto.HexEncode(source.Data),Crypto.HexEncode(Expected()));return source.Data.Slice(0,source.Data.Len());
+}
+fn InputFrame(g:int64,segment:int64,sequence:int64,us:int64)->Recorder.VideoInput{return new Recorder.VideoInput{SourceGeneration:4,SessionGeneration:g,SegmentGeneration:segment,Sequence:sequence,CaptureUs:us,Width:3,Height:2,Stride:12,Data:Fixture()};}
+fn Options()->Panel.PanelOptions{return new Panel.PanelOptions{TargetKind:3,SpeakerSelected:false,MicSelected:false,OverlaySelected:true,SourceWidth:3,SourceHeight:2,CountdownUs:0};}
+fn Pixel(data:bytes,x:int32,y:int32)->string{const at=(y*160+x)*4;return Crypto.HexEncode(data.Slice(at,at+4));}
+@Test fn OwnerDeliveredAndIndependentPixels(){
+    const app=Activate(8);Assert(!app.EnableDeliveredPreview(9,6));Assert(!app.EnableDeliveredPreview(8,5));Assert(app.EnableDeliveredPreview(8,6));Assert(!app.Status().PreviewAvailable);
+    const input=InputFrame(8,1,1,3000100);AssertEq(app.PushSynthetic(input),1);input.Data[0]=0;Assert(!app.ReadDeliveredPreview(8,1,1,6).Ok);Assert(!Panel.BuildDeliveredPanel(app,8,1,1,Options(),100,6,100000,99).Ok);
+    const out=app.Take(8);Assert(out.Ok);out.Data[0]=0;Assert(app.Status().PreviewAvailable);const sample=app.ReadDeliveredPreview(8,1,1,6);Assert(sample.Ok);AssertEq(Crypto.HexEncode(sample.Data),Crypto.HexEncode(Expected()));sample.Data[0]=0;
+    const result=Panel.BuildDeliveredPanel(app,8,1,1,Options(),100,6,100000,99);Assert(result.Ok);AssertEq(result.Data.Len(),64000);AssertEq(result.X,47);AssertEq(result.Y,28);AssertEq(result.Width,54);AssertEq(result.Height,36);
+    AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(result.Data)),"45e3be040980cece08b1a4969213a77f4fb95bc36ccf76551326ebe43d97c926");AssertEq(Pixel(result.Data,47,28),"ff0000ff");AssertEq(Pixel(result.Data,64,45),"ff0000ff");AssertEq(Pixel(result.Data,65,46),"00ffffff");AssertEq(Pixel(result.Data,100,63),"ff00ffff");AssertEq(Pixel(result.Data,140,27),"f04444ff");AssertEq(Pixel(result.Data,46,28),"2d333eff");AssertEq(result.Hit(8,86),"pause");AssertEq(result.Hit(82,86),"stop");AssertEq(result.Hit(120,72),"");
+    Assert(app.EnableOwnAppOverlay(8,true));Assert(app.OfferOwnAppAction(8,new Overlay.OverlayInput{SegmentGeneration:1,Kind:1,X:0,Y:0,Action:0,CaptureUs:100},1));const cue=Panel.BuildDeliveredPanel(app,8,1,1,Options(),101,6,100000,99);Assert(cue.Ok);AssertEq(Crypto.Sha256Hex(Crypto.HexEncode(cue.Data)),"3a9213f47424d74ec932ff2a734059788d1b124848fed7fcf4068e070e281745");AssertEq(Pixel(cue.Data,47,28),"ffffffff");AssertEq(Pixel(result.Data,47,28),"ff0000ff");
+}
+@Test fn PreviewLifetimeAndStale(){
+    const app=Activate(8);Assert(app.EnableDeliveredPreview(8,6));AssertEq(app.PushSynthetic(InputFrame(8,1,1,3000010)),1);Assert(app.Take(8).Ok);AssertEq(app.PushSynthetic(InputFrame(8,1,2,3000020)),1);Assert(app.Pause(8,3000030));Assert(!app.Status().PreviewAvailable);Assert(app.Take(8).Ok);Assert(!app.ReadDeliveredPreview(8,1,2,6).Ok);Assert(!app.EnableDeliveredPreview(8,6));Assert(app.Resume(8,3000040));Assert(!app.ReadDeliveredPreview(8,2,2,6).Ok);Assert(app.ConfirmResumed(8,2,3000050));AssertEq(app.PushSynthetic(InputFrame(8,1,3,3000060)),0);AssertEq(app.PushSynthetic(InputFrame(8,2,3,3000060)),1);Assert(app.Take(8).Ok);Assert(!app.ReadDeliveredPreview(8,1,3,6).Ok);Assert(!app.ReadDeliveredPreview(8,2,2,6).Ok);Assert(app.ReadDeliveredPreview(8,2,3,6).Ok);Assert(app.DisableDeliveredPreview(8));Assert(!app.ReadDeliveredPreview(8,2,3,6).Ok);Assert(app.EnableDeliveredPreview(8,6));AssertEq(app.PushSynthetic(InputFrame(8,2,4,3000070)),1);Assert(app.Take(8).Ok);Assert(app.Revoke(8));Assert(!app.ReadDeliveredPreview(8,2,4,6).Ok);Assert(!app.Status().PreviewAvailable);
+}
+@Test fn PreviewCapsAndOtherOwner(){
+    const app=Activate(8);const other=Activate(9);Assert(app.EnableDeliveredPreview(8,6));AssertEq(app.PushSynthetic(InputFrame(8,1,1,3000010)),1);Assert(app.Take(8).Ok);Assert(!other.ReadDeliveredPreview(8,1,1,6).Ok);Assert(!app.ReadDeliveredPreview(9,1,1,6).Ok);Assert(!app.ReadDeliveredPreview(8,1,1,5).Ok);Assert(!app.ReadDeliveredPreview(8,1,1,2097153).Ok);Assert(!Panel.BuildDeliveredPanel(app,8,1,1,Options(),10,6,1,99).Ok);const wrong=Options();wrong.SourceWidth=4;Assert(!Panel.BuildDeliveredPanel(app,8,1,1,wrong,10,6,100000,99).Ok);wrong.SourceWidth=3;wrong.TargetKind=1;Assert(!Panel.BuildDeliveredPanel(app,8,1,1,wrong,10,6,100000,99).Ok);Assert(app.ReadDeliveredPreview(8,1,1,6).Ok);Assert(app.Stop(8));Assert(!app.ReadDeliveredPreview(8,1,1,6).Ok);
+}

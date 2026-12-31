@@ -8,19 +8,36 @@ pub class DesktopStatus {
     DeliveredFrames:int64;DeliveredRawBytes:int64;HasDelivered:bool;LastDeliveredPresentationUs:int64;TelemetrySaturated:bool;
     PreviewAvailable:bool;NativeCaptureAvailable:bool;VisibleWindowAvailable:bool;
 }
+// Detached display-only copy from the latest owner-delivered synthetic sample.
+pub class DeliveredPreview {Ok:bool;SegmentGeneration:int64;Sequence:int64;TargetKind:int32;Width:int32;Height:int32;Data:bytes;}
+fn EmptyPreview()->DeliveredPreview{return new DeliveredPreview{Ok:false,SegmentGeneration:0,Sequence:0,TargetKind:0,Width:0,Height:0,Data:Bytes.New(0)};}
 pub class DesktopSession {
     private Session:Recorder.RecorderSession;private Visual:Overlay.OverlayState;
     private FrameCount:int64;private RawCount:int64;private Delivered:bool;private LastPresentation:int64;private Saturated:bool;
+    private Synthetic:bool;private PreviewKind:int32;private PreviewWidth:int32;private PreviewHeight:int32;
+    private PreviewEnabled:bool;private PreviewSegment:int64;private PreviewSequence:int64;private PreviewData:bytes;
+    fn ClearPreview(){self.PreviewSegment=0;self.PreviewSequence=0;self.PreviewData=Bytes.New(0);}
+    pub fn EnableDeliveredPreview(generation:int64,maxPixels:int64)->bool{
+        if(!self.Synthetic||self.Session.State()!=5||generation!=self.Session.Generation()||maxPixels<1||maxPixels>2097152||self.PreviewWidth<1||self.PreviewHeight<1||self.PreviewWidth>4096||self.PreviewHeight>4096||(self.PreviewWidth as int64)*(self.PreviewHeight as int64)>maxPixels){return false;}
+        self.PreviewEnabled=true;self.ClearPreview();return true;
+    }
+    pub fn DisableDeliveredPreview(generation:int64)->bool{
+        if(generation!=self.Session.Generation()||!self.PreviewEnabled){return false;}self.PreviewEnabled=false;self.ClearPreview();return true;
+    }
+    pub fn ReadDeliveredPreview(generation:int64,segment:int64,sequence:int64,maxPixels:int64)->DeliveredPreview{
+        if(!self.PreviewEnabled||self.Session.State()!=5||generation!=self.Session.Generation()||segment!=self.Session.Segment()||segment!=self.PreviewSegment||sequence<1||sequence!=self.PreviewSequence||maxPixels<1||maxPixels>2097152||(self.PreviewWidth as int64)*(self.PreviewHeight as int64)>maxPixels||self.PreviewData.Len() as int64!=(self.PreviewWidth as int64)*(self.PreviewHeight as int64)*4){return EmptyPreview();}
+        return new DeliveredPreview{Ok:true,SegmentGeneration:segment,Sequence:sequence,TargetKind:self.PreviewKind,Width:self.PreviewWidth,Height:self.PreviewHeight,Data:self.PreviewData.Slice(0,self.PreviewData.Len())};
+    }
     pub fn Status()->DesktopStatus{
         const state=self.Session.State();
-        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:(state>=2&&state<=5)||state==8||state==9,CanPause:state==5,CanResume:state==8,CanTake:self.Session.PendingFrame(),SegmentGeneration:self.Session.Segment(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),DeliveredFrames:self.FrameCount,DeliveredRawBytes:self.RawCount,HasDelivered:self.Delivered,LastDeliveredPresentationUs:self.LastPresentation,TelemetrySaturated:self.Saturated,PreviewAvailable:false,NativeCaptureAvailable:false,VisibleWindowAvailable:false};
+        return new DesktopStatus{State:state,Indicator:self.Session.Indicator(),CanStart:state==2,CanStop:(state>=2&&state<=5)||state==8||state==9,CanPause:state==5,CanResume:state==8,CanTake:self.Session.PendingFrame(),SegmentGeneration:self.Session.Segment(),SpeakerActive:self.Session.SpeakerEnabled(),MicActive:self.Session.MicrophoneEnabled(),DroppedFrames:self.Session.DroppedFrames(),MissingFrames:self.Session.MissingFrames(),DeliveredFrames:self.FrameCount,DeliveredRawBytes:self.RawCount,HasDelivered:self.Delivered,LastDeliveredPresentationUs:self.LastPresentation,TelemetrySaturated:self.Saturated,PreviewAvailable:self.PreviewEnabled&&state==5&&self.PreviewSequence>0&&self.PreviewSegment==self.Session.Segment(),NativeCaptureAvailable:false,VisibleWindowAvailable:false};
     }
     pub fn ReportPermission(report:Recorder.PermissionReport)->bool{return self.Session.ReportPermission(report);}
     pub fn Begin(generation:int64,now:int64)->bool{return self.Session.Begin(generation,now);}
     pub fn Tick(generation:int64,now:int64)->bool{return self.Session.Tick(generation,now);}
     pub fn ConfirmStarted(generation:int64,now:int64)->bool{return self.Session.ConfirmStarted(generation,now);}
     pub fn Pause(generation:int64,now:int64)->bool{
-        if(!self.Session.Pause(generation,now)){return false;}self.Visual.Disable(generation);return true;
+        if(!self.Session.Pause(generation,now)){return false;}self.Visual.Disable(generation);self.ClearPreview();return true;
     }
     pub fn Resume(generation:int64,now:int64)->bool{return self.Session.Resume(generation,now);}
     pub fn ConfirmResumed(generation:int64,segment:int64,now:int64)->bool{return self.Session.ConfirmResumed(generation,segment,now);}
@@ -32,6 +49,11 @@ pub class DesktopSession {
             if(self.FrameCount==9223372036854775807||size>9223372036854775807-self.RawCount){self.Saturated=true;}
             self.FrameCount=SaturatingTotal(self.FrameCount,1);self.RawCount=SaturatingTotal(self.RawCount,size);
             self.Delivered=true;self.LastPresentation=out.CaptureUs;
+            // Only currently active segment output is eligible. Old pending
+            // drain after pause/restart cannot become the preview.
+            if(self.PreviewEnabled&&self.Session.State()==5&&out.SegmentGeneration==self.Session.Segment()&&out.SessionGeneration==self.Session.Generation()&&out.Provider=="synthetic"&&out.Width==self.PreviewWidth&&out.Height==self.PreviewHeight&&out.Stride==out.Width*4&&size==(out.Width as int64)*(out.Height as int64)*4){
+                self.PreviewData=out.Data.Slice(0,out.Data.Len());self.PreviewSegment=out.SegmentGeneration;self.PreviewSequence=out.Sequence;
+            }
         }
         return out;
     }
@@ -44,16 +66,16 @@ pub class DesktopSession {
     }
     pub fn CurrentOverlay(generation:int64,us:int64)->Overlay.OverlayCue{return self.Visual.At(generation,us);}
     pub fn Stop(generation:int64)->bool{
-        if(!self.Session.Stop(generation)){return false;}self.Visual.Disable(generation);return true;
+        if(!self.Session.Stop(generation)){return false;}self.Visual.Disable(generation);self.PreviewEnabled=false;self.ClearPreview();return true;
     }
     pub fn Revoke(generation:int64)->bool{
-        if(!self.Session.Revoke(generation)){return false;}self.Visual.Disable(generation);return true;
+        if(!self.Session.Revoke(generation)){return false;}self.Visual.Disable(generation);self.PreviewEnabled=false;self.ClearPreview();return true;
     }
 }
 pub fn NewDesktop(config:Recorder.CaptureConfig,overlayHoldUs:int64)->DesktopSession{
     const visual=Overlay.NewOverlay(config.SessionGeneration,config.Target.Width,config.Target.Height,overlayHoldUs);
     const session=Recorder.NewRecorder(config);
-    return new DesktopSession{Session:session,Visual:visual,FrameCount:0,RawCount:0,Delivered:false,LastPresentation:0,Saturated:false};
+    return new DesktopSession{Session:session,Visual:visual,FrameCount:0,RawCount:0,Delivered:false,LastPresentation:0,Saturated:false,Synthetic:config.Target.Provider=="synthetic",PreviewKind:config.Target.Kind,PreviewWidth:config.Target.Width,PreviewHeight:config.Target.Height,PreviewEnabled:false,PreviewSegment:0,PreviewSequence:0,PreviewData:Bytes.New(0)};
 }
 // Nonnegative counter values only; overflow saturates rather than wrapping.
 pub fn SaturatingTotal(current:int64,delta:int64)->int64{

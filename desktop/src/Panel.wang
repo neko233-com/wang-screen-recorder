@@ -1,6 +1,6 @@
 // Fixed synthetic offscreen panel, exact immutable DrawList package authority.
-// Geometry/hit/actions only; semantic text labels are separate metadata until
-// a qualified font/window provider can render them. No real preview pixels.
+// Legacy shape-only mode and explicit owner-delivered synthetic preview.
+// Semantic text labels remain metadata; no native window or OS capture.
 import Paint;
 import "./Desktop.wang" as Desktop;
 import "./Overlay.wang" as Overlay;
@@ -9,17 +9,18 @@ pub class PanelOptions {
     SourceWidth:int32;SourceHeight:int32;CountdownUs:int64;
 }
 pub class PanelFrame {
-    private Valid:bool;private View:Paint.ViewState;
+    private Valid:bool;private Draw:Paint.DrawList;
     pub fn Ok()->bool{return self.Valid;}
     pub fn Hit(x:int64,y:int64)->string{
-        if(!self.Valid||!self.View.ObservePointer(1,x,y)){return "";}return self.View.Observation().Target;
+        if(!self.Valid){return "";}return self.Draw.TopHit(x,y).Id;
     }
-    pub fn Packet()->Paint.DrawPacket{return self.View.Packet();}
+    pub fn Packet()->Paint.DrawPacket{if(!self.Valid){return new Paint.DrawPacket{Ok:false,Error:"invalid view",Data:Bytes.New(0),Sha256:"",HitSha256:"",Commands:0,Hits:0};}return self.Draw.Packet();}
     pub fn Render(maxWorkPixels:int64)->Paint.CpuReadback{
-        if(!self.Valid){return self.View.RenderCpu(0);}return self.View.RenderCpu(maxWorkPixels);
+        const packet=self.Packet();if(!packet.Ok){return new Paint.CpuReadback{Ok:false,Code:packet.Error.AsBytes().AsString(),Data:Bytes.New(0),WorkPixels:0};}return Paint.RenderCpuV1(packet.Data,160,100,maxWorkPixels);
     }
 }
-fn Bad()->PanelFrame{return new PanelFrame{Valid:false,View:Paint.CreateView(0,0,0,1,0,0)};}
+fn BadDraw()->Paint.DrawList{return Paint.Create(0,0,0,1,0);}
+fn Bad()->PanelFrame{return new PanelFrame{Valid:false,Draw:BadDraw()};}
 // Label metadata can be used by a later real font renderer; it is deliberately
 // not claimed to appear in the pure shape-only pixel proof.
 pub fn Label(id:string,lang:int32)->string{
@@ -40,39 +41,74 @@ pub fn Label(id:string,lang:int32)->string{
 fn Color(active:bool,enabled:bool)->int64{
     if(!enabled){return 0x242833;}if(active){return 0x2869ba;}return 0x3a4050;
 }
-pub fn BuildPanel(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.OverlayCue)->PanelFrame{
+// Shared paint authority for legacy and actual delivered preview panels.
+fn BuildPanelLayer(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.OverlayCue,preview:bool)->Paint.DrawList{
     const state=status.State;
-    if(state<1||state>9||options.TargetKind<1||options.TargetKind>3||options.SourceWidth<1||options.SourceWidth>16384||options.SourceHeight<1||options.SourceHeight>16384||options.CountdownUs<0||options.CountdownUs>9000000||(state!=3&&options.CountdownUs!=0)||status.Indicator!=((state>=3&&state<=5)||state==8||state==9)||status.CanStart!=(state==2)||status.CanStop!=((state>=2&&state<=5)||state==8||state==9)||status.CanPause!=(state==5)||status.CanResume!=(state==8)){return Bad();}
+    if(state<1||state>9||options.TargetKind<1||options.TargetKind>3||options.SourceWidth<1||options.SourceWidth>16384||options.SourceHeight<1||options.SourceHeight>16384||options.CountdownUs<0||options.CountdownUs>9000000||(state!=3&&options.CountdownUs!=0)||status.Indicator!=((state>=3&&state<=5)||state==8||state==9)||status.CanStart!=(state==2)||status.CanStop!=((state>=2&&state<=5)||state==8||state==9)||status.CanPause!=(state==5)||status.CanResume!=(state==8)){return BadDraw();}
     // This panel only admits the synthetic controller's capability state.
-    if(((state==5||state==8||state==9)&&status.SegmentGeneration<1)||status.NativeCaptureAvailable||status.VisibleWindowAvailable||status.PreviewAvailable){return Bad();}
-    const v=Paint.CreateView(160,100,0x171a20,48,12,0);if(!v.Ready()){return Bad();}
+    if(((state==5||state==8||state==9)&&status.SegmentGeneration<1)||status.NativeCaptureAvailable||status.VisibleWindowAvailable||status.PreviewAvailable!=preview){return BadDraw();}
+    const v=Paint.Create(160,100,0x171a20,48,12);if(!v.Ok){return BadDraw();}
     const edit=state==1||state==2;
-    if(!v.Rectangle(8,8,46,12,Color(options.TargetKind==1,edit),255)||!v.Rectangle(57,8,46,12,Color(options.TargetKind==2,edit),255)||!v.Rectangle(106,8,46,12,Color(options.TargetKind==3,edit),255)){return Bad();}
-    if(edit){if(!v.Hit("display",8,8,46,12)||!v.Hit("window",57,8,46,12)||!v.Hit("region",106,8,46,12)){return Bad();}}
+    if(!v.Rectangle(8,8,46,12,Color(options.TargetKind==1,edit),255)||!v.Rectangle(57,8,46,12,Color(options.TargetKind==2,edit),255)||!v.Rectangle(106,8,46,12,Color(options.TargetKind==3,edit),255)){return BadDraw();}
+    if(edit){if(!v.Hit("display",8,8,46,12)||!v.Hit("window",57,8,46,12)||!v.Hit("region",106,8,46,12)){return BadDraw();}}
     // Four fixed synthetic preview blocks, never samples from a real screen.
-    if(!v.Rectangle(8,24,144,44,0x2d333e,255)||!v.Rectangle(12,28,68,18,0x324d66,255)||!v.Rectangle(80,28,68,18,0x544b65,255)||!v.Rectangle(12,46,68,18,0x4a6752,255)||!v.Rectangle(80,46,68,18,0x6e5a43,255)){return Bad();}
-    if(state==3){const bars=(options.CountdownUs+999999)/1000000;for i in 0..bars{if(!v.Rectangle(13+i*15,60,10,3,0xffd166,255)){return Bad();}}}
-    if(state==4||state==8||state==9){if(!v.Rectangle(140,27,8,8,0xffd166,255)){return Bad();}}
-    if(state==5){if(!v.Rectangle(140,27,8,8,0xf04444,255)){return Bad();}}
-    if(state==5&&options.OverlaySelected&&cue.Ok){
-        if(cue.SegmentGeneration!=status.SegmentGeneration||cue.RemainingUs<1||cue.RemainingUs>2000000||cue.Kind<1||cue.Kind>3){return Bad();}
-        if(cue.Kind==3){if(cue.Action<1||cue.Action>8||cue.X!=0||cue.Y!=0||!v.Rectangle(12,28,8+cue.Action as int64,4,0xffd166,255)){return Bad();}}
-        else{
-            if(cue.Action!=0||cue.X<0||cue.Y<0||cue.X>=options.SourceWidth||cue.Y>=options.SourceHeight){return Bad();}
-            const x=8+(cue.X as int64)*144/options.SourceWidth as int64;const y=24+(cue.Y as int64)*44/options.SourceHeight as int64;
-            if(!v.PushClip(8,24,144,44)||!v.Rectangle(x-2,y,5,1,0xffffff,255)||!v.Rectangle(x,y-2,1,5,0xffffff,255)||!v.PopClip()){return Bad();}
-        }
-    }
-    if(!v.Rectangle(8,72,32,10,Color(options.SpeakerSelected,edit),255)||!v.Rectangle(44,72,32,10,Color(options.MicSelected,edit),255)||!v.Rectangle(80,72,32,10,Color(options.OverlaySelected,state==5),255)||!v.Rectangle(116,72,36,10,0x242833,255)){return Bad();}
-    if(edit){if(!v.Hit("speaker",8,72,32,10)||!v.Hit("microphone",44,72,32,10)){return Bad();}}
-    if(state==5){if(!v.Hit("overlay",80,72,32,10)){return Bad();}}
+    if(!v.Rectangle(8,24,144,44,0x2d333e,255)){return BadDraw();}
+    if(!preview&&(!v.Rectangle(12,28,68,18,0x324d66,255)||!v.Rectangle(80,28,68,18,0x544b65,255)||!v.Rectangle(12,46,68,18,0x4a6752,255)||!v.Rectangle(80,46,68,18,0x6e5a43,255))){return BadDraw();}
+    if(state==3){const bars=(options.CountdownUs+999999)/1000000;for i in 0..bars{if(!v.Rectangle(13+i*15,60,10,3,0xffd166,255)){return BadDraw();}}}
+    if(state==4||state==8||state==9){if(!v.Rectangle(140,27,8,8,0xffd166,255)){return BadDraw();}}
+    if(state==5){if(!v.Rectangle(140,27,8,8,0xf04444,255)){return BadDraw();}}
+    if(!preview&&!DrawCue(v,status,options,cue,8,24,144,44,12,28,false)){return BadDraw();}
+    if(!v.Rectangle(8,72,32,10,Color(options.SpeakerSelected,edit),255)||!v.Rectangle(44,72,32,10,Color(options.MicSelected,edit),255)||!v.Rectangle(80,72,32,10,Color(options.OverlaySelected,state==5),255)||!v.Rectangle(116,72,36,10,0x242833,255)){return BadDraw();}
+    if(edit){if(!v.Hit("speaker",8,72,32,10)||!v.Hit("microphone",44,72,32,10)){return BadDraw();}}
+    if(state==5){if(!v.Hit("overlay",80,72,32,10)){return BadDraw();}}
     // Screenshot is VISIBLY unavailable; no active hit/hidden capture.
     var start:int64=0x242833;if(status.CanStart){start=0xbe3848;}else if(status.CanPause||status.CanResume){start=0x2869ba;}
     var end:int64=0x242833;if(status.CanStop){end=0x4c5668;}
-    if(!v.Rectangle(8,86,70,10,start,255)||!v.Rectangle(82,86,70,10,end,255)){return Bad();}
-    if(status.CanStart){if(!v.Hit("start",8,86,70,10)){return Bad();}}
-    if(status.CanPause){if(!v.Hit("pause",8,86,70,10)){return Bad();}}
-    if(status.CanResume){if(!v.Hit("resume",8,86,70,10)){return Bad();}}
-    if(status.CanStop){if(!v.Hit("stop",82,86,70,10)){return Bad();}}
-    if(!v.Packet().Ok){return Bad();}return new PanelFrame{Valid:true,View:v};
+    if(!v.Rectangle(8,86,70,10,start,255)||!v.Rectangle(82,86,70,10,end,255)){return BadDraw();}
+    if(status.CanStart){if(!v.Hit("start",8,86,70,10)){return BadDraw();}}
+    if(status.CanPause){if(!v.Hit("pause",8,86,70,10)){return BadDraw();}}
+    if(status.CanResume){if(!v.Hit("resume",8,86,70,10)){return BadDraw();}}
+    if(status.CanStop){if(!v.Hit("stop",82,86,70,10)){return BadDraw();}}
+    if(!v.Packet().Ok){return BadDraw();}return v;
+}
+
+// Existing semantic cue policy, parameterized only by the displayed viewport.
+fn DrawCue(v:Paint.DrawList,status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.OverlayCue,x0:int64,y0:int64,w:int64,h:int64,actionX:int64,actionY:int64,clipAction:bool)->bool{
+    if(status.State!=5||!options.OverlaySelected||!cue.Ok){return true;}
+    if(cue.SegmentGeneration!=status.SegmentGeneration||cue.RemainingUs<1||cue.RemainingUs>2000000||cue.Kind<1||cue.Kind>3){return false;}
+    if(cue.Kind==3){if(cue.Action<1||cue.Action>8||cue.X!=0||cue.Y!=0){return false;}if(!clipAction){return v.Rectangle(actionX,actionY,8+cue.Action as int64,4,0xffd166,255);}return v.PushClip(x0,y0,w,h)&&v.Rectangle(actionX,actionY,8+cue.Action as int64,4,0xffd166,255)&&v.PopClip();}
+    if(cue.Action!=0||cue.X<0||cue.Y<0||cue.X>=options.SourceWidth||cue.Y>=options.SourceHeight){return false;}
+    const x=x0+(cue.X as int64)*w/options.SourceWidth as int64;const y=y0+(cue.Y as int64)*h/options.SourceHeight as int64;
+    return v.PushClip(x0,y0,w,h)&&v.Rectangle(x-2,y,5,1,0xffffff,255)&&v.Rectangle(x,y-2,1,5,0xffffff,255)&&v.PopClip();
+}
+pub fn BuildPanel(status:Desktop.DesktopStatus,options:PanelOptions,cue:Overlay.OverlayCue)->PanelFrame{
+    const layer=BuildPanelLayer(status,options,cue,false);if(!layer.Ok){return Bad();}return new PanelFrame{Valid:true,Draw:layer};
+}
+pub class DeliveredPanel {
+    Ok:bool;Code:string;SegmentGeneration:int64;Sequence:int64;X:int64;Y:int64;Width:int64;Height:int64;Data:bytes;
+    private HitLayer:Paint.DrawList;
+    pub fn Hit(x:int64,y:int64)->string{if(!self.Ok){return "";}return self.HitLayer.TopHit(x,y).Id;}
+}
+fn BadPreview(code:string)->DeliveredPanel{return new DeliveredPanel{Ok:false,Code:code.AsBytes().AsString(),SegmentGeneration:0,Sequence:0,X:0,Y:0,Width:0,Height:0,Data:Bytes.New(0),HitLayer:BadDraw()};}
+// Explicit current owner sample only. The 124x36 interior leaves the existing
+// red recording indicator unobscured; letterboxing uses the neutral panel.
+// No screenshot, native window, OS permission or arbitrary detached input.
+pub fn BuildDeliveredPanel(app:Desktop.DesktopSession,generation:int64,segment:int64,sequence:int64,options:PanelOptions,overlayUs:int64,maxSourcePixels:int64,maxWorkPixels:int64,ownerId:int64)->DeliveredPanel{
+    const status=app.Status();if(status.State!=5||!status.PreviewAvailable||status.SegmentGeneration!=segment||maxSourcePixels<1||maxSourcePixels>2097152||maxWorkPixels<16000||maxWorkPixels>16777216||ownerId<1||ownerId>2147483647||overlayUs<0){return BadPreview("PreviewUnavailable");}
+    const cue=app.CurrentOverlay(generation,overlayUs);
+    const layer=BuildPanelLayer(status,options,cue,true);if(!layer.Ok){return BadPreview("InvalidPanel");}
+    const sample=app.ReadDeliveredPreview(generation,segment,sequence,maxSourcePixels);if(!sample.Ok){return BadPreview("StalePreview");}
+    if(options.TargetKind!=sample.TargetKind||options.SourceWidth!=sample.Width||options.SourceHeight!=sample.Height){return BadPreview("PreviewGeometryMismatch");}
+    var w:int64=124;var h:int64=36;
+    if((sample.Width as int64)*h>(sample.Height as int64)*w){h=w*(sample.Height as int64)/(sample.Width as int64);if(h<1){h=1;}}
+    else{w=h*(sample.Width as int64)/(sample.Height as int64);if(w<1){w=1;}}
+    const x=12+(124-w)/2;const y=28+(36-h)/2;
+    const over=Paint.Create(160,100,0x171a20,8,0);if(!DrawCue(over,status,options,cue,x,y,w,h,x,y,true)){return BadPreview("InvalidOverlay");}
+    const surface=Paint.CreateCpuTextureSurface(160,100,maxWorkPixels,ownerId);if(!surface.Ok){return BadPreview("InvalidSurface");}
+    const texture=surface.UploadTexture(sample.Width,sample.Height,sample.Data);if(!texture.Ok){surface.Close();return BadPreview("TextureRejected");}
+    const frame=Paint.CreateTextureFrame(160,100,0x171a20,64,12);
+    if(!frame.AppendPaint(layer)||!frame.TextureRectangle(texture.Handle,0,x,y,w,h,0,0,65536,65536,0xffffff,255)||!frame.AppendPaint(over)){surface.Close();return BadPreview("PreviewPaintRejected");}
+    const packet=frame.PacketV2();if(!packet.Ok||surface.SubmitV2(packet.Data)!=""){surface.Close();return BadPreview("PreviewRenderRejected");}
+    const result=surface.Readback(64000);const closed=surface.Close();if(!result.Ok||!closed){return BadPreview("PreviewReadbackRejected");}
+    return new DeliveredPanel{Ok:true,Code:"",SegmentGeneration:segment,Sequence:sequence,X:x,Y:y,Width:w,Height:h,Data:result.Data.Slice(0,result.Data.Len()),HitLayer:layer};
 }
